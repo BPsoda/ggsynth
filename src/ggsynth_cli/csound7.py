@@ -61,21 +61,29 @@ class Channel:
         return self.flags & TYPE_MASK == kind and self.flags & (INPUT | OUTPUT) == direction
 
 
-def _library():
+def _library(source):
+    excluded = [Path.cwd()]
+    if source is not None:
+        excluded.append(source.resolve())
+
+    def trusted(path):
+        return path.is_absolute() and not any(path.resolve().is_relative_to(p) for p in excluded)
+
+    plugin_dirs = os.environ.get("OPCODE7DIR64")
+    if plugin_dirs and not all(trusted(Path(p)) for p in plugin_dirs.split(os.pathsep)):
+        raise Failure(
+            4, "ENGINE_MISSING", "engine", "Use absolute plugin directories outside Patch"
+        )
     explicit = os.environ.get("GGSYNTH_CSOUND_LIB")
     if explicit is not None:
         path = Path(explicit)
-        if path.is_absolute() and path.is_file() and not path.resolve().is_relative_to(Path.cwd()):
+        if trusted(path) and path.is_file():
             return path
     elif sys.platform == "win32":
         base = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
         for root in [*map(Path, os.get_exec_path()), base / "Csound7/bin"]:
             path = root / "csound7_64.dll"
-            if (
-                root.is_absolute()
-                and path.is_file()
-                and not path.resolve().is_relative_to(Path.cwd())
-            ):
+            if trusted(path) and path.is_file():
                 return path
     else:
         soname = ctypes.util.find_library("csound64")
@@ -88,7 +96,7 @@ def _library():
                     "/usr/lib",
                 ):
                     path = Path(root, name)
-                    if path.is_file():
+                    if trusted(path) and path.is_file():
                         return path
     raise Failure(
         4,
@@ -143,8 +151,8 @@ def _bind(lib):
 
 
 @contextmanager
-def open_engine():
-    path = _library()
+def open_engine(source=None):
+    path = _library(source)
     with ExitStack() as stack:
         try:
             if sys.platform == "win32":
@@ -181,14 +189,25 @@ class Csound:
             del self.log[:-65536]
             lib.csoundPopFirstMessage(cs)
         if rc or error:
+            log = (
+                self.log.decode("utf-8", "replace")
+                .encode("utf-8")[-65536:]
+                .decode("utf-8", "ignore")
+            )
+            where = {}
+            if stage == "compile":
+                match = re.search(r", line ([0-9]+), columns? ([0-9]+)", log)
+                if match:
+                    where.update(line=int(match[1]), column=int(match[2]))
             raise Failure(
                 5 if stage == "render" else 4,
                 code,
                 stage,
                 f"Csound {stage} failed",
-                native_log=self.log.decode("utf-8", "replace"),
+                native_log=log,
                 return_code=rc,
                 block=self.blocks,
+                **where,
             )
 
     def start(self, orc: bytes, score: bytes):

@@ -1,0 +1,7 @@
+schema_version = 1
+name = "echo"
+duration_ms = 350
+
+[probes]
+dry = "probe.dry"
+wet = "probe.wet"

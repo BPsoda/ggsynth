@@ -3,6 +3,7 @@
 import argparse
 import os
 import re
+import signal
 import sys
 from pathlib import Path
 
@@ -34,6 +35,10 @@ def _number(low, high):
 def _absolute(value):
     if not value:
         usage("Path cannot be empty")
+    if ".." in Path(value).parts:
+        from .patch import validate_path
+
+        validate_path(Path(value).absolute())
     return Path(os.path.abspath(value))
 
 
@@ -44,6 +49,7 @@ def parser():
     for name, description in [
         ("init", "Create a new patch"),
         ("inspect", "List public controls and probes without performing audio"),
+        ("check", "Trial-render in memory and report ordered checks"),
         ("render", "Write a 48 kHz FLOAT WAV and run record"),
         ("analyze", "Measure a mono or stereo WAV"),
     ]:
@@ -59,6 +65,9 @@ def parser():
             continue
         sub.add_argument("--set", action="append", default=[], metavar="K=V")
         sub.add_argument("--duration-ms", type=_number(1, 60000), metavar="N")
+        sub.add_argument("--strict", action="store_true", help="fail on audio quality warnings")
+        if name == "check":
+            continue
         sub.add_argument("-o", "--output", required=True, type=_absolute, metavar="OUT")
         sub.add_argument("--probe", action="append", default=[], metavar="NAME")
     return cli
@@ -97,6 +106,8 @@ def _summary(result):
 
 
 def main(argv=None):
+    if argv is None and os.name == "posix":
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
     argv = sys.argv[1:] if argv is None else argv
     command = argv[0] if argv and not argv[0].startswith("-") else None
     try:

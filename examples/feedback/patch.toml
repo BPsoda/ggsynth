@@ -1,0 +1,7 @@
+schema_version = 1
+name = "feedback"
+duration_ms = 60
+
+[parameters.gain]
+unit = "linear"
+description = "Gain applied to the previous sample"

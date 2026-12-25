@@ -130,6 +130,8 @@ TOML 按严格模式解析，拒绝未知键、错误类型及重复定义。参
 
 所有公开参数必须用全局 chn_k 或等价全局声明，带有效 hints。行为 1 为整数，2 为线性，3 为指数。上下界及默认值均须有限，min < max，默认值位于闭区间。整数范围和默认值必须整值，限制在可精确表示的安全整数范围。指数范围要求 min > 0。类型 0、无效范围、非有限数、超界、非整数转整数均报错，严禁静默截断。单位字段只用于展示，CLI 数值直接按原单位传入，不做 Hz、dB 等文本解析。
 
+宿主校验的是 `csoundListChannels` 可见的 hints，作者应在 Orchestra 中直接写整值。7.0.0 在通道枚举前会转换部分整数提示或拒绝启动，原始字面量可能无法从 C API 恢复，见 §10.2。`--set` 的十进制原文由宿主严格检查。
+
 **生命周期约定**　启动后宿主为所有公开输入写默认值或覆盖值，再执行第一块。全局初始化代码不得提前消费这些值，Patch 不得自行回写公开输入。时间变化的调制由 Orchestra 自行实现。原生 hints 在引擎里只是提示，不会自动初始化或强制夹紧。
 
 **探针约定**　用全局 chn_a 声明单向输出音频通道。只允许导出 manifest 中列出的通道。每个探针必须有唯一最终写入者。多声部先在 Patch 内汇总，再由持续运行的最终 Instrument 每个块写一次，并清空聚合总线。最后一个声部结束后须显式输出零，避免保留上一块。宿主不推断总线语义，也不自动合并多个 chnset。
@@ -152,7 +154,7 @@ TOML 按严格模式解析，拒绝未知键、错误类型及重复定义。参
 - 所有引擎命令可带 `--timeout-s N`，正整数 1 至 300，默认 30，按单个 Worker 的墙钟时间计算。sweep 的初次发现和每个候选独立计时。analyze 对不合法文件和超限文件在读入全部音频前拒绝。
 - --set 和 --probe 可重复，重复同名报错。数值只接受有限的十进制和科学计数法。无自动单位换算、环境配置继承或隐式 preset。未知参数返回可用名。--duration-ms 只改导出窗口，不改变事件或音高。
 - --strict 将音频质量警告升级为失败，返回码 5。普通模式允许过峰输出，保留浮点值。所有模式下出现 NaN、Inf、引擎错误均失败。
-- check 执行顺序为 manifest、编译启动、引擎配置、通道、赋值、完整渲染、音频检查。checks 是按顺序记录的阶段名称和状态数组，首个失败停止。此处完整渲染便于检查尾音，避免短时预览误判。inspect 与 check 都可能执行原生初始化逻辑。
+- check 执行顺序为 manifest、编译启动、引擎配置、通道、赋值、完整渲染、音频检查。checks 是按顺序记录的阶段名称和状态数组，首个失败停止。成功阶段依次用 `manifest`、`compile_start`、`config`、`channels`、`parameters`、`render`、`analysis`，状态为 `ok` 或 `warning`。失败时 data 仍为 null，已知进度和失败的具体阶段记录在 `errors[0].context.checks`，最后一项状态为 `failed`。inspect 与 check 都可能执行原生初始化逻辑。
 - sweep 仅支持一个 searchable 参数，禁止同时用 --set 指定它。steps 为 2 至 32。设 t=i/(N−1)，线性取 min+(max−min)t，指数取 exp(log(min)+(log(max)−log(min))t)，首末项直接使用上下界。整数取线性网格最近整数，半数向正无穷取整。若点数超过可用整数或结果有重复值则拒绝。每个候选使用全新引擎实例。任一失败返回其 index 和 value，整批不发布。v1 无打分、排序或并行调度。
 
 ### 4.1 JSON 和退出码
@@ -369,6 +371,14 @@ Patch 是可执行的原生代码。**v0.1 只接受可信本地 Patch**，包�
 ### 10.1 M0 复核与 7.0.0 消息差异
 
 官方 Windows x64 包的 `include/csound/csound.h` 与标签文件忽略行尾后相同。[msg_attr.h](https://github.com/csound/csound/blob/7.0.0/include/msg_attr.h) 定义类型掩码为 `0x7000`、错误为 `0x1000`。在已安装本项目和配置动态库的环境运行 `python tests/integration/messages.py` 可逐条打印消息与返回码。Windows 和 Linux x86_64 均在 start 返回 0 时用错误属性发送完整版本横幅（版本行和 commit 行）。Windows 加载官方 plugins64 时，在 compile 和 start 返回 0 时另以同一属性发送 `using callback interface`。严格按属性会导致合法模板失败。因此仅在上述阶段完整匹配这些通知，仍保留原文，非零返回码始终失败。两个发行包实测均为 7000 / 8，ABI 允许列表不放宽。见[验收记录](verification.md)。
+
+### 10.2 通道与调度的可观测边界
+
+在两端运行 `python -m pytest -q tests/cli/test_channels.py tests/cli/test_m2.py` 可以复核以下情况。通道结构的 behav 为枚举，dflt、min、max 为 cs_float，语义以启动后的数值为准。
+
+- `chn_k "knob", 1, 1, 0.5, 0, 2` 的整数默认值在枚举时已为 0。CLI 收到 `--set knob=0.5` 仍报 PARAM_TYPE（3）。无 hints 或列表中上下界相等报 CHANNEL_INVALID（3）。
+- `chn_k "knob", 1, 2, 10, 0, 1` 以及 `chn_k "knob", 1, 3, 0.5, 0, 1` 在 csoundStart 已返回 -1，报 START_FAILED（4），保留原生错误。
+- `i 23 0 0.1` 引用不存在的乐器时，首块返回 0 仍有错误级消息，报 RENDER_FAILED（5）。实际提前结束使用乐器内 `exitnow` 测试，首块返回正数，报 EARLY_END（5）。不得依赖不受支持的 Score 语句 `e` 一定导致提前结束。
 
 ## 11. Codex 实施顺序
 

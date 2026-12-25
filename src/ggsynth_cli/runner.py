@@ -80,7 +80,8 @@ def _check_files(out, data, request):
         _invalid("Unexpected output files")
     record = json.loads((out / "run.json").read_bytes())
     if (
-        record["schema_version"] != SCHEMA
+        type(record["schema_version"]) is not int
+        or record["schema_version"] != SCHEMA
         or record["inputs"] != request["inputs"]
         or any(record[k] != v for k, v in data.items() if k != "files")
     ):
@@ -114,13 +115,22 @@ def _result(path, request, logs):
         encode(result)  # reject NaN/Infinity
         status = result["status"]
         if (
-            result["schema_version"] != SCHEMA
+            type(result["schema_version"]) is not int
+            or type(status) is not int
+            or result["schema_version"] != SCHEMA
             or result["command"] != request["command"]
             or result["ok"] is not (status == 0)
             or status not in (0, 2, 3, 4, 5, 6, 70)
             or not isinstance(result["warnings"], list)
+            or not isinstance(result["errors"], list)
+            or (result["data"] is None) != (status != 0)
         ):
             _invalid("Inconsistent worker response")
+        for diag in result["warnings"] + result["errors"]:
+            if not isinstance(diag["context"], dict) or not all(
+                isinstance(diag[k], str) for k in ("code", "stage", "message")
+            ):
+                _invalid("Malformed diagnostic")
         if status:
             (error,) = result["errors"]
             failure = Failure(
@@ -132,6 +142,7 @@ def _result(path, request, logs):
         frames = request["duration_ms"] * 48
         if (
             result["errors"]
+            or type(data["audio"]["frames"]) is not int
             or data["patch_hash"] != request["patch_hash"]
             or data["audio"]["frames"] != frames
             or data["duration_ms"] != request["duration_ms"]
@@ -140,9 +151,10 @@ def _result(path, request, logs):
         ):
             _invalid("Unexpected audio configuration or patch hash")
         if request["command"] != "inspect":
-            if data["frames"] != frames:
+            if type(data["frames"]) is not int or data["frames"] != frames:
                 _invalid("Unexpected frame count")
-            _check_files(Path(request["output"]), data, request)
+            if request["command"] == "render":
+                _check_files(Path(request["output"]), data, request)
         return data, result["warnings"]
     except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
         _invalid(f"Invalid worker response: {exc}", **logs)
@@ -151,17 +163,20 @@ def _result(path, request, logs):
 @dataclass
 class Plan:
     root: Path
+    source: Path
     inputs: list
     duration_ms: int
     timeout: int
 
-    def run(self, command, overrides=None, probes=(), output=None):
+    def run(self, command, overrides=None, probes=(), output=None, strict=False):
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
             task = Path(tmp)
             work = shutil.copytree(self.root / "snapshot", task / "work")
             request = dict(
                 schema_version=SCHEMA,
                 command=command,
+                source=str(self.source),
+                strict=strict,
                 inputs=self.inputs,
                 patch_hash=hashlib.sha256(encode(self.inputs)).hexdigest(),
                 duration_ms=self.duration_ms,
@@ -185,14 +200,27 @@ def plan(source, duration_ms, timeout):
             raise Failure(2, "PATH_INVALID", "paths", "Patch must not contain the temporary root")
         inputs = patch.snapshot(source, snapshot)
         spec = patch.load(snapshot)
-        yield Plan(root, inputs, duration_ms or spec.duration_ms, timeout)
+        yield Plan(root, source, inputs, duration_ms or spec.duration_ms, timeout)
 
 
 def run(args, overrides):
+    try:
+        return _dispatch(args, overrides)
+    except Failure as exc:
+        if args.command == "check":
+            exc.error["context"].setdefault(
+                "checks", [dict(stage=exc.error["stage"], status="failed")]
+            )
+        raise
+
+
+def _dispatch(args, overrides):
     source = args.patch
     with plan(source, args.duration_ms, args.timeout_s) as task:
         if args.command == "inspect":
             return task.run("inspect")
+        if args.command == "check":
+            return task.run("check", overrides, strict=args.strict)
         with staging(args.output, source) as out:
-            data, warnings = task.run("render", overrides, args.probe, out)
+            data, warnings = task.run("render", overrides, args.probe, out, args.strict)
         return dict(**data, output_dir=str(args.output)), warnings
