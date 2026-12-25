@@ -1,4 +1,6 @@
-# ggsynth 0.1.1
+# <img src="skills/ggsynth/assets/ggsynth.png" width="36" height="36" alt=""> ggsynth 0.1.1
+
+[安装与快速使用](#安装) · [试听文档站](#文档站与-agent-skill) · [Agent skill](skills/ggsynth/SKILL.md) · [发布指南](docs/releasing.md) · [版本记录](CHANGELOG.md) · [MIT](LICENSE)
 
 用原生 Csound Orchestra 和 Score 设计短音效。`ggsynth` 提供六条离线命令，负责参数检查、精确帧数导出、信号测量和一维扫描。乐器、事件调度、音频处理和反馈全部交给 libcsound。无需声卡或网络服务。
 
@@ -6,7 +8,7 @@
 
 ## 安装
 
-已测试 Python 3.12、Windows x64 和 Linux x86_64。先在仓库根目录使用 [uv](https://docs.astral.sh/uv/) 安装锁定的 Python 依赖。
+已测试 Python 3.12、Windows x64 和 Linux x86_64。普通用户可在 GitHub Releases 下载 wheel，在下载目录的 Python 3.12 虚拟环境运行 `python -m pip install ./ggsynth_cli-0.1.1-py3-none-any.whl`。从源码开发则在仓库根目录使用 [uv](https://docs.astral.sh/uv/) 安装锁定的 Python 依赖。
 
 ```sh
 uv sync --locked --python 3.12
@@ -61,6 +63,24 @@ ggsynth render ping --set freq=880 --set level=0.4 -o chosen --json
 | [短音模板](examples/ping) | `ggsynth check examples/ping` | 指数频率和线性音量 |
 | [双声部共享延迟](examples/echo) | `ggsynth render examples/echo --probe dry --probe wet -o echo-take` | 40 ms 释放，延迟 3840 帧 |
 | [局部单样本反馈](examples/feedback) | `ggsynth render examples/feedback --set gain=0.5 -o feedback-take` | 全局块长 64，UDO 内块长 1 |
+| [激光发射](examples/laser) | `ggsynth render examples/laser --set pitch=1490 -o laser-take` | 放电、掠过与反射 |
+| [系统提示](examples/notice) | `ggsynth render examples/notice --set glint=0.6 -o notice-take` | 玻璃泛音和起音 |
+| [重物落地](examples/impact) | `ggsynth render examples/impact --probe dry --probe wet -o impact-take` | 首次触地、地板共振与回响 |
+
+## 文档站与 Agent skill
+
+文档站可试听三个完整音效、下载 WAV 和源 Patch，按系统复制安装命令，查阅六条命令及诊断示例。配置好 Csound 后在仓库根目录运行以下命令，打开 `build/site/index.html` 即可。请使用新的构建目录。
+
+```sh
+uv run --locked python tools/package_release.py --out build/release
+uv run --locked python tools/build_site.py --release build/release --out build/site
+```
+
+推荐给 Codex 使用 [ggsynth skill](skills/ggsynth/SKILL.md)。将发布包 `ggsynth-skill.zip` 中的 `ggsynth/` 文件夹解压到 `~/.agents/skills/`，也可以把仓库的 `skills/ggsynth` 整个复制到目标项目的 `.agents/skills/`。已有同名目录时先核对版本。确认 agent 进程能找到 CLI 和引擎。试着发送以下请求。
+
+> 用 $ggsynth 做一声玻璃质感的确认提示音，比较三个起音版本，保留最清脆的一版。交付 WAV、可复现的 Patch 和参数，说明依据。
+
+主分支与 PR 自动构建并测试。启用 Pages、打版本标签发布到 GitHub Releases 的步骤见[发布指南](docs/releasing.md)。
 
 ## 测试和打包
 
@@ -68,7 +88,7 @@ ggsynth render ping --set freq=880 --set level=0.4 -o chosen --json
 
 ```sh
 uv run --locked python -m pytest -q
-uv run --locked ruff check src tests
+uv run --locked ruff check src tests tools
 uv build --wheel
 uv venv --python 3.12 .venv-wheel
 ```
@@ -87,6 +107,6 @@ uv pip install --python .venv-wheel/bin/python dist/ggsynth_cli-0.1.1-py3-none-a
 
 ## 依赖与许可
 
-[Csound 的授权声明](https://github.com/csound/csound/blob/7.0.0/include/csound.h)为 LGPL 2.1 或后续版本，见 [COPYING](https://github.com/csound/csound/blob/7.0.0/COPYING)。[SoundFile](https://github.com/bastibe/python-soundfile) 使用 BSD 许可，平台 wheel 通常包含 [libsndfile](https://github.com/libsndfile/libsndfile/blob/master/COPYING)（LGPL）。[NumPy](https://numpy.org/doc/stable/license.html) 使用 BSD 许可。Windows 使用 pywin32 管理进程树，Linux 使用 CFFI 调用原子目录发布接口。分发依赖和插件时请保留各自的许可与通知。此仓库没有为项目源码另行指定授权条款。
+项目原创代码、示例、文档和 skill 使用 [MIT 许可证](LICENSE)。[Csound Library](https://github.com/csound/csound/blob/7.0.0/include/csound.h) 及其使用受 [LGPL 2.1](licenses/LGPL-2.1.txt) 或后续版本约束。运行时通过 `ctypes` 加载独立安装的、可替换的兼容动态库。发布物不捆绑引擎或插件。第三方依赖保留其各自许可，详见 [NOTICE](NOTICE.md)。
 
 [Patch 编写](docs/patch-v1.md) · [Agent 快速指南和 JSON](docs/agent-quickstart.md) · [实现规范](docs/Synth-CLI-MVP.md) · [平台差异与验收记录](docs/verification.md)

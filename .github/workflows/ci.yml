@@ -1,0 +1,139 @@
+name: CI, Pages and releases
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      deploy_pages:
+        description: Deploy the validated site from main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Lint and build distributions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - run: uv sync --locked --no-install-project --python 3.12
+      - run: uv run --no-sync ruff check src tests tools
+      - run: uv run --no-sync ruff format --check src tests tools
+      - name: Build once and enforce the tag version
+        run: |
+          tag=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag=(--tag "$GITHUB_REF_NAME"); fi
+          uv run --no-sync python tools/package_release.py --out build/release "${tag[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 14
+
+  test:
+    name: Wheel and Csound 7 on ${{ matrix.os }}
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - run: uv sync --locked --no-install-project --python 3.12
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: build/release
+      - name: Check distribution hashes
+        shell: bash
+        working-directory: build/release
+        run: sha256sum --check SHA256SUMS
+      - name: Install the exact wheel against locked dependencies
+        shell: bash
+        run: |
+          uv pip install --no-deps build/release/*.whl
+          uv pip check
+          uv run --no-sync ggsynth --version
+      - name: Install reference Csound on Linux
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/csound-linux.sh
+      - name: Install reference Csound on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/csound-windows.ps1
+      - name: Verify the real engine before running the suite
+        run: uv run --no-sync python -I -m pytest -q tests/integration/test_m0.py
+      - run: uv run --no-sync python -I -m pytest -q --tb=short
+      - name: Render the sound gallery and check the documentation site
+        if: runner.os == 'Linux'
+        run: uv run --no-sync python -I tools/build_site.py --release build/release --out build/site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && (inputs.deploy_pages || vars.DEPLOY_PAGES == 'true')
+        with:
+          path: build/site
+
+  pages:
+    name: Deploy GitHub Pages
+    needs: test
+    if: github.ref == 'refs/heads/main' && (inputs.deploy_pages || vars.DEPLOY_PAGES == 'true')
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  release:
+    name: Publish verified files to GitHub Releases
+    needs: test
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: build/release
+      - name: Check distribution hashes
+        shell: bash
+        working-directory: build/release
+        run: sha256sum --check SHA256SUMS
+      - name: Create a new release for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/release/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "ggsynth $GITHUB_REF_NAME" --generate-notes \
+            --notes "Python 3.12 · Csound 7.0.0 double (installed separately). Download the wheel, examples and agent skill below. See SHA256SUMS for verification."

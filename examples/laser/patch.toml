@@ -1,0 +1,27 @@
+schema_version = 1
+name = "laser_final"
+duration_ms = 1120
+
+[parameters.pitch]
+unit = "Hz"
+description = "Pitch of the main bolt"
+searchable = true
+
+[parameters.arc]
+unit = "linear"
+description = "Level of the sweeping arc"
+searchable = true
+
+[parameters.plasma]
+unit = "linear"
+description = "Depth of discharge modulation"
+searchable = true
+
+[parameters.pass]
+unit = "linear"
+description = "Level of the passing wavefront"
+searchable = true
+
+[probes]
+dry = "probe.dry"
+wet = "probe.wet"

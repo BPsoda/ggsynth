@@ -1,0 +1,6 @@
+interface:
+  display_name: "ggsynth 音效设计"
+  icon_small: "./assets/ggsynth.png"
+  icon_large: "./assets/ggsynth.png"
+  short_description: "用 ggsynth 设计 Csound 短音效、比较试听版本并诊断 WAV"
+  default_prompt: "用 $ggsynth 做一声清脆的系统提示音，比较几版起音，交付选中的 WAV 和可复跑的 Patch。"

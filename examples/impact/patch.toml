@@ -1,0 +1,32 @@
+schema_version = 1
+name = "impact_final"
+duration_ms = 3260
+
+[parameters.body]
+unit = "Hz"
+description = "Fundamental floor resonance"
+searchable = true
+
+[parameters.room]
+unit = "linear"
+description = "Concrete chamber feedback"
+searchable = true
+
+[parameters.dust]
+unit = "linear"
+description = "Contact grit and scattered fragments"
+searchable = true
+
+[parameters.air]
+unit = "linear"
+description = "Air displaced on the way down"
+searchable = true
+
+[parameters.mass]
+unit = "linear"
+description = "Excitation of floor modes"
+searchable = true
+
+[probes]
+dry = "probe.dry"
+wet = "probe.wet"

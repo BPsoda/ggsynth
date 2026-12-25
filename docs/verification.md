@@ -71,7 +71,7 @@ python -I -m pytest -q --tb=short
 
 ## 0.1.1 详细分析与 A19
 
-2026-12-25 在两端的新环境安装同一份 `dist/ggsynth_cli-0.1.1-py3-none-any.whl`（SHA-256 `bc862f6db00a238b8d3f3c02b3e44dac0930e66fb04ef618d83aa72634175f98`），确认从 site-packages 导入，再执行 `python -I -m pytest -q --tb=short`。
+2026-12-25 在两端的新环境安装同一份分析功能验证包 `dist/ggsynth_cli-0.1.1-py3-none-any.whl`（SHA-256 `bc862f6db00a238b8d3f3c02b3e44dac0930e66fb04ef618d83aa72634175f98`），确认从 site-packages 导入，再执行 `python -I -m pytest -q --tb=short`。该构建早于 MIT 许可和发布流程，发布附件应以同次构建的 SHA256SUMS 为准。
 
 | 平台 | 通过 | 失败 | 跳过 | 用时 |
 |---|---:|---:|---:|---:|
@@ -107,3 +107,18 @@ $wav = "$archive\v2\impact\render\master.wav"
 .\.venv\Scripts\ggsynth.exe analyze $wav --detailed --json
 .\.venv\Scripts\ggsynth.exe analyze $wav --window-ms 200
 ```
+
+## 0.1.1 发布演练
+
+按[发布指南](releasing.md)在 Linux 以 uv 0.14.0 从 sdist 构建 wheel。新环境先安装锁定依赖，再安装同一个 wheel 并检查导入路径。两端先分别通过真实引擎 M0 两项，再运行完整套件（含 M0）。
+
+| 平台 | 通过 | 失败 | 跳过 | 用时 |
+|---|---:|---:|---:|---:|
+| Windows x64，Python 3.12.2 | 266 | 0 | 0 | 86.06 s |
+| WSL2 Ubuntu x86_64，Python 3.12.16 | 266 | 0 | 0 | 40.57 s |
+
+新增三项[试听示例测试](../tests/cli/test_examples.py)检查立体声、探针、时长和重物低频，两项[教程测试](../tests/cli/test_handbook.py)实际运行文档站与 skill 中的指令，三项[发布测试](../tests/unit/test_release.py)覆盖版本不一致、缺失文件、误带引擎及音频、校验清单和防覆盖。
+
+脚本实测拒绝错误标签，wheel 元数据为 MIT 并带三份许可及声明文件。Ruff、uv 锁检查、actionlint 1.7.12 和 skill 校验通过。首次在 WSL 的 9p 挂载盘直接渲染失败，复现和修正见发布指南。修改后站点可在同一挂载盘构建。用静音无头 Edge 检查本地文件与 HTTP 项目子路径、320 至 1440 像素宽度、三份试听、复制和下载。核对 Windows 剪贴板时按 CRLF 与 LF 等价处理。
+
+以上为本地演练。未在 GitHub 仓库中实跑托管工作流、配置环境权限、部署 Pages 或上传 Release。

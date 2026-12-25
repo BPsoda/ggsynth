@@ -7,6 +7,8 @@ name = "ggsynth-cli"
 version = "0.1.1"
 description = "Offline rendering and inspection of native Csound patches"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md", "licenses/LGPL-2.1.txt"]
 requires-python = ">=3.12"
 dependencies = [
     "numpy==2.2.6",
@@ -17,6 +19,13 @@ dependencies = [
 
 [project.scripts]
 ggsynth = "ggsynth_cli.cli:main"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src", "/examples", "/docs", "/skills", "/website", "/tools", "/tests",
+    "/pyproject.toml", "/uv.lock", "/README.md", "/CHANGELOG.md",
+    "/LICENSE", "/NOTICE.md", "/licenses",
+]
 
 [dependency-groups]
 dev = ["pytest==8.4.2", "ruff==0.14.10"]

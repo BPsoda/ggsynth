@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="用 ggsynth 和 Csound 离线设计短音效。试听并下载激光、提示音与重物落地示例，学习安装、合成、分析和 Agent 操作。">
+  <title>ggsynth · 短音效设计手册</title>
+  <link rel="icon" href="ggsynth.png" type="image/png">
+  <link rel="apple-touch-icon" href="ggsynth.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body id="top">
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><path d="M6 15H3V3h12v3M9 9h12v12H9z"/></symbol>
+</svg>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top"><img src="ggsynth.png" alt="" width="34" height="34">ggsynth</a>
+    <span class="version">v{{VERSION}}</span>
+    <nav aria-label="顶部导航"><a href="#install">快速开始</a><a href="#commands">命令速查</a><a href="#agent">Agent Skill</a></nav>
+    <a class="minor" href="downloads/ggsynth-examples.zip" download><svg><use href="#down"/></svg>下载示例</a>
+  </div>
+</header>
+
+<main>
+  <div class="hero wrap">
+    <div class="lead">
+      <div class="kicker">CSOUND 7 <i></i> AUDIO CLI</div>
+      <h1>用代码设计<span>短音效<b>。</b></span></h1>
+      <p>从清脆的提示音到重物落地的回响，用原生 Csound 合成，在命令行里渲染、调参和分析。</p>
+      <a class="primary" href="#install">开始使用 <svg><use href="#arrow"/></svg></a>
+      <a class="textlink" href="#agent">交给 Agent</a>
+    </div>
+    <section class="deck" aria-label="试听三份原生音效">
+      <div class="deck-head"><span><i></i> 试听台</span><span>48 kHz &nbsp; / &nbsp; STEREO</span></div>
+      <div class="picks" role="group" aria-label="选择示例">
+        <button type="button" data-sound="laser" aria-pressed="true">激光发射</button>
+        <button type="button" data-sound="notice" aria-pressed="false">系统提示</button>
+        <button type="button" data-sound="impact" aria-pressed="false">重物落地</button>
+      </div>
+      <div class="scope">
+        <svg id="wave" viewBox="0 0 720 194" preserveAspectRatio="none" aria-hidden="true">
+          <path id="bars"></path>
+        </svg>
+        <div id="cursor"></div>
+        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="音效播放位置">
+      </div>
+      <div class="scale" aria-hidden="true"></div>
+      <div class="transport">
+        <button id="play" aria-label="播放" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4L20 12 7 20Z"/></svg>
+        </button>
+        <div id="time"><strong>0.000</strong> / <span>1.120</span> s</div>
+        <span class="level"></span>
+        <a id="save" href="laser.wav" download aria-label="下载当前 WAV"><svg><use href="#down"/></svg> WAV</a>
+      </div>
+      <audio id="audio" src="laser.wav" preload="metadata"></audio>
+      <div id="player-error" role="status"></div>
+      <noscript><p>下载试听 <a href="laser.wav">激光</a> · <a href="notice.wav">提示</a> · <a href="impact.wav">重物</a></p></noscript>
+    </section>
+  </div>
+
+  <div class="manual">
+    <div class="wrap layout">
+      <aside><nav aria-label="手册目录">
+        <strong>使用手册</strong>
+        <a href="#install" aria-current="location">安装与配置</a>
+        <a href="#first">第一个音效</a>
+        <a href="#patch">编辑 Patch</a>
+        <a href="#commands">命令速查</a>
+        <a href="#analyze">读懂分析结果</a>
+        <a href="#agent">交给 Agent</a>
+        <a href="#trouble">常见问题</a>
+        <a href="#downloads">下载与许可</a>
+      </nav></aside>
+
+      <article>
+        <section id="install">
+          <h2><small>01</small>安装与配置</h2>
+          <p>准备 Python 3.12 和 <a href="downloads/{{WHEEL}}" download>ggsynth {{VERSION}} 安装包</a>。在 wheel 下载目录打开终端，选择系统后执行下面的命令。整个过程都在同一个终端里完成。</p>
+          <div class="platform" role="group" aria-label="操作系统">
+            <button data-os="win" aria-pressed="true">Windows · PowerShell</button>
+            <button data-os="linux" aria-pressed="false">Linux · Bash</button>
+          </div>
+          <pre data-for="win"><code>py -3.12 -m venv .venv
+$env:Path = "$PWD\.venv\Scripts;$env:Path"
+python -m pip install ./{{WHEEL}}
+ggsynth --version</code></pre>
+          <pre data-for="linux"><code>python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install ./{{WHEEL}}
+ggsynth --version</code></pre>
+          <h3>连接声音引擎</h3>
+          <p>只创建模板或分析已有 WAV 可跳过这一步。合成需要另装 <a href="https://github.com/csound/csound/releases/tag/7.0.0">Csound 7.0.0 双精度版</a>。已验证 Windows x64 和 Linux x86_64，下方路径按实际安装位置修改。</p>
+          <div data-for="win">
+            <p>解压 Windows 发布包，运行 x64 安装程序。使用默认目录时可直接执行以下命令。</p>
+            <pre><code>$env:GGSYNTH_CSOUND_LIB = "$env:ProgramFiles\Csound7\bin\csound7_64.dll"
+$env:OPCODE7DIR64 = "$env:ProgramFiles\Csound7\plugins64"</code></pre>
+          </div>
+          <div data-for="linux">
+            <p>将 Linux minimal x86_64 压缩包解压到主目录，保留其中的 plugins 子目录。</p>
+            <pre><code>CSOUND_HOME="$HOME/csound-linux-minimal-x86_64-7.0.0"
+export GGSYNTH_CSOUND_LIB="$CSOUND_HOME/libcsound64.so.7.0"
+export OPCODE7DIR64="$CSOUND_HOME/plugins"</code></pre>
+          </div>
+          <p class="note"><strong>先确认 Patch 来源。</strong> 即使只运行 inspect，也会执行原生初始化代码。Worker 能访问文件和网络。浮点音频允许超幅，试听前请调低音量。</p>
+        </section>
+
+        <section id="first">
+          <h2><small>02</small>第一个音效</h2>
+          <p>先导出一份 350 毫秒的 WAV。切到一个可写目录，确认其中没有同名的 ping 和 take。生成模板，查看可调参数，再试听 660 Hz 的版本。</p>
+          <pre><code>ggsynth init ping
+ggsynth inspect ping
+ggsynth check ping --set freq=660
+ggsynth render ping --set freq=660 --probe dry -o take
+ggsynth analyze take/master.wav --detailed</code></pre>
+          <p>在文件管理器打开 <code>take/master.wav</code> 试听。<code>probe.dry.wav</code> 是导出的干声探针。<code>run.json</code> 保存实际参数、引擎版本和文件哈希。每次渲染都换一个新的输出目录。</p>
+          <h3>一次比较五个音高</h3>
+          <pre><code>ggsynth sweep ping --vary freq --steps 5 --set level=0.4 -o pitches</code></pre>
+          <p>依次试听 <code>pitches/000</code> 到 <code>pitches/004</code> 下的 master.wav。模板按指数分布取 110、220、440、880、1760 Hz。想保留 880 Hz 时，按第四个候选的参数单独导出。</p>
+          <pre><code>ggsynth render ping --set freq=880 --set level=0.4 -o chosen</code></pre>
+        </section>
+
+        <section id="patch">
+          <h2><small>03</small>编辑 Patch</h2>
+          <p>一份 Patch 是一个目录。打开刚才的 ping，先从改变乐器和事件的时间关系开始。</p>
+          <dl class="files">
+            <div><dt>patch.toml</dt><dd>设定名称、导出长度和探针映射。<code>duration_ms</code> 是导出窗口，单位为毫秒，最长 60 秒。</dd></div>
+            <div><dt>main.orc</dt><dd>编写原生乐器和效果。使用 48 kHz、ksmps 64、0dbfs 1，单声道或双声道。输入通道决定参数范围和默认值。</dd></div>
+            <div><dt>events.sco</dt><dd>用 i 事件安排乐器、起点和时长，时间单位是秒。延长导出窗口时也要为效果和尾音留出事件时间。</dd></div>
+          </dl>
+          <h3>把一声短音变成两声</h3>
+          <p>把 <code>ping/events.sco</code> 的内容换成下面两行。两个音使用同一件乐器，分别在第 0 和第 160 毫秒起音，各持续 80 毫秒再释放。</p>
+          <pre><code>i 1 0    0.08
+i 1 0.16 0.08</code></pre>
+          <pre><code>ggsynth render ping --set freq=660 --strict -o doubleTap</code></pre>
+          <p>打开 <code>doubleTap/master.wav</code>。试着把第二行的 0.16 改成 0.21，再导出到新目录，听听两次敲击之间的空隙。</p>
+          <h3>试着改变提示音的材质</h3>
+          <p>把<a href="downloads/ggsynth-examples.zip" download>六份示例</a>解压到当前目录，确认可见 <code>examples/notice</code>。先听原版，再把控制高频泛音的 glint 从 0.795 降到 0.4。留意敲击瞬间的明亮程度。</p>
+          <pre><code>ggsynth render examples/notice -o glass
+ggsynth render examples/notice --set glint=0.4 -o soft</code></pre>
+          <p>同一包里还有三个基础范例和试听台里的激光、重物音效。对照主声和探针可以听出反射声究竟从什么时候开始。</p>
+          <pre><code>ggsynth render examples/laser --set pitch=1490 -o beam
+ggsynth render examples/impact --probe dry --probe wet -o drop</code></pre>
+        </section>
+
+        <section id="commands">
+          <h2><small>04</small>命令速查</h2>
+          <p>所有命令都支持 <code>--help</code> 和 <code>--json</code>。选择一条命令查看参数和可复制的例子。</p>
+          <details open><summary><code>init</code>创建模板</summary>
+            <p>指定一个新目录。名称以英文字母开头，可接字母、数字和下划线，最长 48 个字符。</p>
+            <pre><code>ggsynth init bell</code></pre></details>
+          <details><summary><code>inspect</code>列出参数和探针</summary>
+            <p>编译并启动引擎，读取范围、刻度、默认值和探针，无需渲染完整音频。</p>
+            <pre><code>ggsynth inspect ping --json</code></pre></details>
+          <details><summary><code>check</code>试渲染并检查质量</summary>
+            <p>在内存里试跑，不写入 WAV。加 <code>--strict</code> 时静音、超幅或尾部活跃会让检查失败。</p>
+            <pre><code>ggsynth check ping --set level=0.4 --strict</code></pre></details>
+          <details><summary><code>render</code>导出 WAV 和运行记录</summary>
+            <p>用多个 <code>--set</code> 调参，用多个 <code>--probe</code> 导出已声明的探针。输出目录必须在 Patch 外。可用 <code>--duration-ms</code> 改变导出长度。</p>
+            <pre><code>ggsynth render ping --probe dry --duration-ms 500 -o longTake</code></pre></details>
+          <details><summary><code>analyze</code>分析已有 WAV</summary>
+            <p>无需引擎。支持 8–192 kHz、单声道或立体声、PCM16、PCM24 或 FLOAT32，最长 60 秒。</p>
+            <pre><code>ggsynth analyze take/master.wav --window-ms 50 --json</code></pre></details>
+          <details><summary><code>sweep</code>扫描一个参数</summary>
+            <p>选择一个允许搜索的参数，取 2 至 32 个值。其余参数可用 <code>--set</code> 固定。每个候选单独渲染，结果汇总在 sweep.json。</p>
+            <pre><code>ggsynth sweep ping --vary level --steps 4 -o levels</code></pre></details>
+        </section>
+
+        <section id="analyze">
+          <h2><small>05</small>读懂分析结果</h2>
+          <p>重物落地的声音如果有响亮的撞击，却听起来轻，可以先检查低频能量，再看撞击发生的时间。</p>
+          <pre><code>ggsynth analyze drop/master.wav --window-ms 200 --json</code></pre>
+          <div class="readout">
+            <div><strong>{{LOW}}</strong><span>30–120 Hz 能量占比</span></div>
+            <div><strong>{{PEAK}} ms</strong><span>重物样本峰值时刻</span></div>
+          </div>
+          <p>上方数值来自本站的<a href="impact.wav" download>重物示例</a>。对比固定版本的 <a href="impact.json" download>20 ms 分析数据</a>，可区分单个采样点的峰值和整个撞击阶段的强度。</p>
+          <dl class="files">
+            <div><dt>bands</dt><dd>在 30–120 Hz 频段同时看能量占比和绝对 RMS。占比下降也可能是其他频段变响。</dd></div>
+            <div><dt>peak_time_ms</dt><dd>第一次出现最大绝对样本的时刻。用它和 Score 对齐，判断峰值来自触地、回弹还是反射。</dd></div>
+            <div><dt>rms_windows</dt><dd>按时间排列的全频 RMS。窗口可选 1–60000 ms，末窗只算实际样本。要看某个时段的低频，请单独分析对应的 WAV 片段。</dd></div>
+          </dl>
+          <p>调整前先保留原始版本。分开分析干声和湿声，每次只改一个处理步骤，最后用试听确认。</p>
+        </section>
+
+        <section id="agent">
+          <h2><small>06</small>交给 Agent</h2>
+          <p><a href="downloads/ggsynth-skill.zip" download>下载 ggsynth skill</a>，把解压出的 <code>ggsynth</code> 目录放到项目的 <code>.agents/skills/</code>。希望所有项目共用时，可放到用户主目录的 <code>.agents/skills/</code>。选择一处即可。</p>
+          <p>确认最终路径为 <code>.agents/skills/ggsynth/SKILL.md</code>。重开 Codex 会话，让它能访问已配置的 ggsynth 与 Csound。skill 提供操作方法，程序和引擎仍需单独安装。</p>
+          <pre class="prompt"><code>用 $ggsynth 设计一声清脆的系统提示音。先做三个起音不同的版本，结合试听和分段 RMS 选一版。保留每个候选，交付选中版本的 WAV、Patch 和 run.json。如果无法试听，请说明判断依据。</code></pre>
+          <p>写脚本时读取 <code>--json</code> 输出中的 <code>ok</code>、<code>warnings</code> 和 <code>errors</code>。默认分析保留 JSON v1，详细分析在 <code>data.details</code> 增加字段。</p>
+        </section>
+
+        <section id="trouble">
+          <h2><small>07</small>常见问题</h2>
+          <details><summary>找不到引擎，或报告 ABI 不兼容</summary><p>检查动态库和插件的绝对路径。显式路径不正确时程序会停止查找。当前仅接受 Csound 版本号 7000、8 字节样本。用 <code>ggsynth inspect ping --json</code> 查看错误阶段和原生日志。</p></details>
+          <details><summary>为什么不能覆盖上一次的输出？</summary><p>每个目录保留一组音频和参数。遇到 OUTPUT_EXISTS 时换用新目录，例如 take02。输出路径不能放进 Patch 内。</p></details>
+          <details><summary>声音被截断，或出现 TAIL_ACTIVE</summary><p>检查最后 20 ms 的电平，延长导出时间和效果乐器事件。持续音也会触发这个警告。PEAK_OVER_0DBFS 则提示主输出超幅，应先调整乐器或总线增益。</p></details>
+          <details><summary>为什么两次渲染的文件哈希不一样？</summary><p>WAV 头可能带有时间戳。先固定随机种子，再核对 Patch 哈希、实际参数、渲染时长和引擎版本，最后比较解码后的 PCM 样本。</p></details>
+        </section>
+
+        <section id="downloads">
+          <h2><small>08</small>下载与许可</h2>
+          <p>以下文件与本站来自同一次构建。版本号为 <code>{{VERSION}}</code>。可以用 <a href="downloads/SHA256SUMS" download>SHA-256 清单</a>核对文件完整性。</p>
+          <div class="downloads">
+            <a href="downloads/{{WHEEL}}" download>Python 安装包 <span>WHL</span></a>
+            <a href="downloads/{{SOURCE}}" download>源码与完整文档 <span>TAR.GZ</span></a>
+            <a href="downloads/ggsynth-examples.zip" download>六份音效 Patch <span>ZIP</span></a>
+            <a href="downloads/ggsynth-skill.zip" download>ggsynth Skill <span>ZIP</span></a>
+          </div>
+          <p>项目原创部分采用 <a href="LICENSE" download>MIT 许可</a>。Csound 及其使用受 <a href="licenses/LGPL-2.1.txt">LGPL 2.1</a> 或后续版本约束。引擎和插件单独安装，可替换成兼容的动态库。详见<a href="NOTICE.md" download>第三方声明</a>。</p>
+        </section>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><img src="ggsynth.png" alt="" width="26" height="26">ggsynth</a><a href="#top">返回顶部 ↑</a></footer>
+<div id="message" role="status"></div>
+<script id="sounds" type="application/json">{{SOUNDS}}</script>
+</body>
+</html>

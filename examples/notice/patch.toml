@@ -1,0 +1,22 @@
+schema_version = 1
+name = "notice_final"
+duration_ms = 816
+
+[parameters.pitch]
+unit = "Hz"
+description = "Core frequency of the notification"
+searchable = true
+
+[parameters.glint]
+unit = "linear"
+description = "Upper glass modes and tap"
+searchable = true
+
+[parameters.bloom]
+unit = "linear"
+description = "Sustained fifth above the core"
+searchable = true
+
+[probes]
+dry = "probe.dry"
+wet = "probe.wet"
