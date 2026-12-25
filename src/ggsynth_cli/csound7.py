@@ -13,8 +13,8 @@ import numpy as np
 
 from .protocol import Failure
 
-I, U, D, S, CS = c.c_int32, c.c_uint32, c.c_double, c.c_char_p, c.c_void_p
-Samples = c.POINTER(D)
+Int32, UInt32, Double, CString, CS = c.c_int32, c.c_uint32, c.c_double, c.c_char_p, c.c_void_p
+Samples = c.POINTER(Double)
 TYPE_MASK, INPUT, OUTPUT, CONTROL, AUDIO = 15, 16, 32, 1, 2
 MSG_TYPE_MASK, MSG_ERROR = 0x7000, 0x1000
 
@@ -33,20 +33,20 @@ def _startup_notice(stage, message):
 
 class Hints(c.Structure):
     _fields_ = [
-        ("behav", I),
-        ("dflt", D),
-        ("min", D),
-        ("max", D),
-        ("x", I),
-        ("y", I),
-        ("width", I),
-        ("height", I),
-        ("attributes", S),
+        ("behav", Int32),
+        ("dflt", Double),
+        ("min", Double),
+        ("max", Double),
+        ("x", Int32),
+        ("y", Int32),
+        ("width", Int32),
+        ("height", Int32),
+        ("attributes", CString),
     ]
 
 
 class Info(c.Structure):
-    _fields_ = [("name", S), ("type", I), ("hints", Hints)]
+    _fields_ = [("name", CString), ("type", Int32), ("hints", Hints)]
 
 
 @dataclass(frozen=True)
@@ -105,8 +105,8 @@ def _bind(lib):
         fn.restype, fn.argtypes = result, args
         return fn
 
-    version = declare("GetVersion", I)()
-    width = declare("GetSizeOfMYFLT", I)()
+    version = declare("GetVersion", Int32)()
+    width = declare("GetSizeOfMYFLT", Int32)()
     if (version, width) != (7000, 8):
         raise Failure(
             4,
@@ -116,29 +116,29 @@ def _bind(lib):
             version=version,
             sample_bytes=width,
         )
-    declare("Create", CS, c.c_void_p, S)
+    declare("Create", CS, c.c_void_p, CString)
     declare("Destroy", None, CS)
-    declare("CreateMessageBuffer", None, CS, I)
-    declare("GetMessageCnt", I, CS)
-    declare("GetFirstMessageAttr", I, CS)
-    declare("GetFirstMessage", S, CS)
+    declare("CreateMessageBuffer", None, CS, Int32)
+    declare("GetMessageCnt", Int32, CS)
+    declare("GetFirstMessageAttr", Int32, CS)
+    declare("GetFirstMessage", CString, CS)
     declare("PopFirstMessage", None, CS)
     declare("DestroyMessageBuffer", None, CS)
-    declare("SetOption", I, CS, S)
-    declare("CompileOrc", I, CS, S, I)
-    declare("EventString", None, CS, S, I)
-    declare("Start", I, CS)
-    declare("GetSr", D, CS)
-    declare("GetKsmps", U, CS)
-    declare("GetChannels", U, CS, I)
-    declare("Get0dBFS", D, CS)
-    declare("ListChannels", I, CS, c.POINTER(c.POINTER(Info)))
+    declare("SetOption", Int32, CS, CString)
+    declare("CompileOrc", Int32, CS, CString, Int32)
+    declare("EventString", None, CS, CString, Int32)
+    declare("Start", Int32, CS)
+    declare("GetSr", Double, CS)
+    declare("GetKsmps", UInt32, CS)
+    declare("GetChannels", UInt32, CS, Int32)
+    declare("Get0dBFS", Double, CS)
+    declare("ListChannels", Int32, CS, c.POINTER(c.POINTER(Info)))
     declare("DeleteChannelList", None, CS, c.POINTER(Info))
-    declare("GetControlChannel", D, CS, S, c.POINTER(I))
-    declare("SetControlChannel", None, CS, S, D)
-    declare("PerformKsmps", I, CS)
+    declare("GetControlChannel", Double, CS, CString, c.POINTER(Int32))
+    declare("SetControlChannel", None, CS, CString, Double)
+    declare("PerformKsmps", Int32, CS)
     declare("GetSpout", Samples, CS)
-    declare("GetAudioChannel", None, CS, S, Samples)
+    declare("GetAudioChannel", None, CS, CString, Samples)
     return dict(version=version, sample_bytes=width)
 
 
@@ -245,7 +245,7 @@ class Csound:
         self._drain("parameters", "START_FAILED")
 
     def control(self, name):
-        err = I()
+        err = Int32()
         value = self.lib.csoundGetControlChannel(self.cs, name.encode(), c.byref(err))
         self._drain("parameters", "START_FAILED", err.value)
         return value
