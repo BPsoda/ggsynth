@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from .analysis import measure
+from .analysis import details, measure
 from .patch import valid_name
 from .protocol import Failure
 
@@ -26,7 +26,7 @@ def _check_wave_header(path):
         raise Failure(3, "AUDIO_FORMAT", "analyze", "Truncated WAV file")
 
 
-def analyze(path: Path) -> tuple[dict, list[dict]]:
+def analyze(path: Path, *, window_ms: int | None = None) -> tuple[dict, list[dict]]:
     """Validate the container and duration before allocating a decode buffer."""
     if not path.is_file():
         raise Failure(2, "PATH_INVALID", "analyze", "Expected a WAV file", path=str(path))
@@ -60,7 +60,10 @@ def analyze(path: Path) -> tuple[dict, list[dict]]:
     except OSError as exc:
         raise Failure(6, "IO_ERROR", "analyze", str(exc), path=str(path)) from exc
     metrics, warnings = measure(samples, audio["sample_rate"])
-    return dict(audio=audio, metrics=metrics), warnings
+    data = dict(audio=audio, metrics=metrics)
+    if window_ms is not None:
+        data["details"] = details(samples, audio["sample_rate"], window_ms)
+    return data, warnings
 
 
 def _export(path, samples):

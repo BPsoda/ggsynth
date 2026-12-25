@@ -67,6 +67,19 @@ def parser():
         sub.add_argument("--json", action="store_true", help="emit one JSON object")
         if name in ("init", "analyze"):
             sub.add_argument("path", type=_absolute, metavar="DIR" if name == "init" else "WAV")
+            if name == "analyze":
+                sub.add_argument(
+                    "--detailed",
+                    action="store_true",
+                    help="add frequency band energy, peak time and RMS windows (default 20 ms)",
+                )
+                sub.add_argument(
+                    "--window-ms",
+                    action=Once,
+                    type=_number(1, 60000),
+                    metavar="N",
+                    help="non-overlapping RMS window in ms (1 to 60000, implies --detailed)",
+                )
             continue
         sub.add_argument("patch", type=_absolute, metavar="PATCH")
         sub.add_argument(
@@ -105,7 +118,10 @@ def dispatch(args):
     if args.command == "analyze":
         from .artifacts import analyze
 
-        return analyze(args.path)
+        window_ms = (
+            args.window_ms if args.window_ms is not None else (20 if args.detailed else None)
+        )
+        return analyze(args.path, window_ms=window_ms)
     overrides = {}
     for item in getattr(args, "set", ()):
         key, sep, value = item.partition("=")
@@ -120,6 +136,33 @@ def dispatch(args):
     if args.timeout_s is None:
         args.timeout_s = 30
     return runner.run(args, overrides)
+
+
+def _detail_summary(details):
+    def db(value):
+        return f"{value:.2f}" if value is not None else "silent"
+
+    if details["peak_frame"] is None:
+        print("  Peak time  none (silent)")
+    else:
+        print(
+            f"  Peak time  {details['peak_time_ms']:.3f} ms  "
+            f"frame {details['peak_frame']}  channel {details['peak_channel']}"
+        )
+    print("  Band (Hz)         Energy   RMS (dBFS)")
+    for band in details["bands"]:
+        hz = f"{band['low_hz']:g}-{band['high_hz']:g}"
+        fraction = band["energy_fraction"]
+        share = f"{fraction:.2%}" if fraction is not None else "-"
+        print(f"  {hz:<15} {share:>8}   {db(band['rms_dbfs']):>8}")
+    windows = details["rms_windows"]
+    print(f"  RMS (dBFS) by start time, {details['window_ms']} ms windows")
+    for start in range(0, len(windows), 6):
+        group = windows[start : start + 6]
+        print(
+            f"  {group[0]['start_ms']:>9.2f} ms "
+            + " ".join(f"{db(w['rms_dbfs']):>8}" for w in group)
+        )
 
 
 def _summary(result):
@@ -144,6 +187,8 @@ def _summary(result):
         if metrics := data.get("metrics"):
             for key, value in metrics.items():
                 print(f"  {key} = {encode(value).decode('utf-8')}")
+        if "details" in data:
+            _detail_summary(data["details"])
         for check in data.get("checks", []):
             print(f"  {check['stage']}  {check['status']}")
         for candidate in data.get("candidates", []):

@@ -1,4 +1,4 @@
-# ggsynth 0.1.0
+# ggsynth 0.1.1
 
 用原生 Csound Orchestra 和 Score 设计短音效。`ggsynth` 提供六条离线命令，负责参数检查、精确帧数导出、信号测量和一维扫描。乐器、事件调度、音频处理和反馈全部交给 libcsound。无需声卡或网络服务。
 
@@ -54,6 +54,8 @@ ggsynth render ping --set freq=880 --set level=0.4 -o chosen --json
 
 `take-01` 含 16800 帧的 `master.wav`、同长度 `probe.dry.wav` 和 `run.json`。扫描结果在 `trials/sweep.json`，索引 3 的 880 Hz 候选在 `trials/003`。省略 `--json` 可读摘要，用 `ggsynth render --help` 查看参数。
 
+用 `ggsynth analyze take-01/master.wav --detailed` 查看峰值出现的时刻、各频段的能量占比和每 20 ms 的 RMS。改用 `--window-ms 100 --json` 可按 100 ms 分段读取 `data.details`。不带这两个选项时，JSON 与 0.1.0 相同。详见[分析定义](docs/Synth-CLI-MVP.md#51-详细分析)。
+
 | 示例 | 运行方式 | 观察点 |
 |---|---|---|
 | [短音模板](examples/ping) | `ggsynth check examples/ping` | 指数频率和线性音量 |
@@ -74,12 +76,12 @@ uv venv --python 3.12 .venv-wheel
 在全新虚拟环境验证 wheel。以下测试逐行执行[规范第 2 节](docs/Synth-CLI-MVP.md)的七条命令，工作目录为空，且会比较 WAV 解码样本。每次使用全新环境目录。
 
 ```powershell
-uv pip install --python .venv-wheel\Scripts\python.exe dist/ggsynth_cli-0.1.0-py3-none-any.whl pytest==8.4.2
+uv pip install --python .venv-wheel\Scripts\python.exe dist/ggsynth_cli-0.1.1-py3-none-any.whl pytest==8.4.2
 .\.venv-wheel\Scripts\python.exe -m pytest -q tests/cli/test_m3.py -k quickstart
 ```
 
 ```bash
-uv pip install --python .venv-wheel/bin/python dist/ggsynth_cli-0.1.0-py3-none-any.whl pytest==8.4.2
+uv pip install --python .venv-wheel/bin/python dist/ggsynth_cli-0.1.1-py3-none-any.whl pytest==8.4.2
 .venv-wheel/bin/python -m pytest -q tests/cli/test_m3.py -k quickstart
 ```
 

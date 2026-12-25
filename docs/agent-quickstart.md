@@ -8,6 +8,14 @@
 4. `ggsynth sweep ping --vary freq --steps 5 --set level=0.4 -o trials --json` 按索引生成候选。只扫一个允许搜索的参数，2 到 32 点。查看各项 `metrics` 和 `warnings`。保留 `trials/sweep.json`、候选 `run.json` 和源目录。
 5. `ggsynth render ping --set freq=880 --set level=0.4 -o chosen --json` 复跑索引 3 的候选。通用复跑应从候选的 `resolved_params` 生成各 `--set` 并使用原来的 `duration_ms`。校验 Patch 哈希、引擎、插件配置和解码 PCM。WAV 元数据可能变化。
 
+## 比较音效版本
+
+用 `ggsynth analyze take/master.wav --detailed --json` 读取 `data.details`。默认 20 ms 一窗，改用 `--window-ms 200` 可比较较长的撞击和衰减阶段。不需要加载 Csound。旧的 `data.metrics` 在两种模式下相同。
+
+- 按 `low_hz` 和 `high_hz` 精确选择 `bands` 中的频段。检查重量感时同时比较 30–120 Hz 的 `rms_dbfs` 和 `energy_fraction`，避免将其他频段变响误读成低频变弱。
+- `peak_time_ms` 标记单个样本峰值。按 `rms` 找出 `rms_windows` 中最强的时间窗，结合 `start_ms` 和 Score 对齐事件。峰值与最强时间窗可能落在不同位置。
+- 分频段能量覆盖整段 WAV。若要进一步判断变化发生在哪个处理环节，可分别分析同一轮渲染的干声、湿声探针，再只改一个参数或处理步骤做对照。全零时峰值位置、能量比例和分贝读数均为 null。
+
 ## 读取结果
 
 以下是模板默认 `inspect` 的完整成功示例，哈希对应仓库中 LF 格式的三个文件。

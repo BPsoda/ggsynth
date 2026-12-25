@@ -1,6 +1,6 @@
 # ggsynth CLI 项目设计与实施规范
 
-**版本 0.1.0 · 2026-12-25 · 实现与验收规范**
+**版本 0.1.1 · 2026-12-25 · 实现与验收规范**
 
 命令名 `ggsynth`，发行包名 `ggsynth-cli`，Python 模块名 `ggsynth_cli`。六条命令、测试和 wheel 的使用方法见[安装说明](../README.md)。第 10 节列出引擎实验与平台差异，各阶段结果见[验收记录](verification.md)。
 
@@ -150,7 +150,7 @@ TOML 按严格模式解析，拒绝未知键、错误类型及重复定义。参
 | `inspect PATCH` | name、patch_hash、engine、audio、duration_ms、parameters、probes。执行编译和启动，不推进采样 |
 | `check PATCH [--set K=V] [--duration-ms N] [--strict]` | resolved_params、frames、metrics、checks。完整试渲染到内存，丢弃音频，不创建结果目录 |
 | `render PATCH -o OUT [--set K=V] [--duration-ms N] [--probe NAME] [--strict]` | output_dir、files、resolved_params、frames、metrics。输出主声道及请求的探针 |
-| `analyze WAV` | audio、metrics。读取单声道或立体声 PCM16、PCM24 或 FLOAT32 WAV，最长 60 秒，采样率 8 至 192 kHz，无需引擎 |
+| `analyze WAV [--detailed] [--window-ms N]` | audio、metrics。详细模式另含 details，见第 5.1 节。读取单声道或立体声 PCM16、PCM24 或 FLOAT32 WAV，最长 60 秒，采样率 8 至 192 kHz，无需引擎 |
 | `sweep PATCH --vary K --steps N -o OUT [--set K=V] [--duration-ms N] [--strict]` | output_dir、vary、candidates。按固定顺序串行渲染，候选含 index、value、path、metrics、warnings |
 
 - 所有引擎命令可带 `--timeout-s N`，正整数 1 至 300，默认 30，按单个 Worker 的墙钟时间计算。sweep 的初次发现和每个候选独立计时。analyze 对不合法文件和超限文件在读入全部音频前拒绝。
@@ -162,7 +162,7 @@ TOML 按严格模式解析，拒绝未知键、错误类型及重复定义。参
 
 ### 4.1 JSON 和退出码
 
-成功与失败统一使用以下五个业务字段及版本号。所有字段固定存在，data 失败时为 null。禁止输出 JSON NaN 或 Infinity。所有数组按名字或候选索引稳定排序，诊断按发生顺序排列。
+成功与失败统一使用以下五个业务字段及版本号。所有字段固定存在，data 失败时为 null。禁止输出 JSON NaN 或 Infinity。具名对象和候选按名字或候选索引稳定排序，诊断按发生顺序排列。频段按频率递增，时间窗按起始帧递增。
 
 ```json
 {
@@ -229,6 +229,22 @@ master.wav 和探针均为 48 kHz、32 位 IEEE 浮点 WAV，帧数相同。禁�
 | spectral_centroid_hz | 每声道分帧，2048 点对称 Hann 窗，步长 512，起点为小于帧数的所有步长倍数，尾部补零。先对所有帧和声道的 rFFT 幅值求和得到 M，再计算 Σ(f M)/ΣM。包含直流，分母为零时 null |
 
 幅值为零的 dB 字段用 null。警告阈值统一按线性量比较。峰值小于 0.0001 触发 SILENT，峰值大于 1 触发 PEAK_OVER_0DBFS，尾部 RMS 大于 0.001 触发 TAIL_ACTIVE。TAIL_ACTIVE 表示窗口末端仍有信号，长持续音也可能触发。主输出决定质量警告；显式请求的探针须检查有限性，允许故意静音或超满幅的内部信号。亮度和主观好坏不得从单一指标推断。
+
+### 5.1 详细分析
+
+0.1.1 起，`analyze WAV --detailed --json` 在成功时增加 `data.details`，每 20 ms 计算一次全频 RMS。`--window-ms N` 单独使用也开启详细模式，N 是 1 到 60000 的整数毫秒数，重复或越界返回 USAGE（2）。省略两个选项时保留原始 JSON。两种模式的 `schema_version` 均为 1，`audio`、`metrics`、诊断和退出码遵守原有契约。render、check、sweep 及 run.json 不增加字段。
+
+| details 字段 | 计算与单位 |
+|---|---|
+| peak_frame、peak_channel、peak_time_ms | 找到 `metrics.peak` 对应的第一个绝对值最大样本。同帧并列时取最小通道号。帧和通道从 0 开始，毫秒为帧号 × 1000 / 采样率。全零时三项均为 null |
+| band_fft_frames | 每块 FFT 帧数，取文件帧数和 4 秒帧数中较小者。按此长度分块，矩形窗，无重叠，最后不足一块则右补零 |
+| bands[] | 以 low_hz、high_hz 标明区间，左闭右开，最后一段含奈奎斯特频率。边界取 0、30、120、500、2000、6000、12000 Hz 中低于奈奎斯特频率的值，再以奈奎斯特频率收尾 |
+| bands[].mean_square、energy_fraction、rms_dbfs | 每段的均方值、该段能量占总能量的比例（0 到 1）、该段 RMS 的分贝值。全零文件的比例为 null，零能量段的分贝为 null |
+| window_ms、rms_windows[] | 请求的窗长及各窗的 start_frame、frames、start_ms、rms、rms_dbfs。第 k 条边界取 k × window_ms × 采样率 / 1000 的最近整数帧，恰好半帧向上取整。每窗左闭右开，最后一窗只算实际样本。start_ms 由实际起始帧换算 |
+
+频段统计保留直流。对各通道分别做正交归一化实数 FFT，按频点中心归段，单边功率中直流和偶数长度的奈奎斯特点计一次，其余计两次。跨块、跨通道累加后除以原始帧数与通道数的乘积，得到每段的 mean_square。各段均方值之和等于 `metrics.rms²`（容许浮点舍入）。各时窗同样按全部通道样本取均方根。静音窗的 rms 为 0，rms_dbfs 为 null。
+
+频段统计覆盖整个文件，调整 RMS 窗长不会改变频段划分或能量。短文件的频率分辨率有限。比较撞击瞬间的频带分布时，用相同时间范围的音频片段分别分析。
 
 ## 6. 工程架构与职责
 
@@ -356,6 +372,7 @@ Patch 是可执行的原生代码。**v0.1 只接受可信本地 Patch**，包�
 | A16 | render 后再 analyze，加入探针前后对比 | 两次主输出指标在 1e-6 容差内一致，探针读取不改变主输出，未知探针在推进前失败 |
 | A17 | 仅更改未声明 TOML 键、缺失探针通道、无 hints、双向内部总线 | 前三项给明确诊断或按通道规则拒绝，内部总线不进入可搜索参数表 |
 | A18 | 连续 10 次渲染含局部 setksmps 1 的脉冲反馈测试 | 全局 64，反馈增益 0.5，相邻脉冲间距为 1 帧，前 5 个值相对幅度依次为 1、0.5、0.25、0.125、0.0625 |
+| A19 | 对反相立体声、边界频点、奇偶长度、跨块并列峰值及 11025 Hz 尾窗运行详细分析 | 分频段均方值守恒，峰值取最早帧，分窗无漂移。移除 details 后响应与普通模式相同，无引擎可运行 |
 
 ## 10. 已验证事实与未验证项
 

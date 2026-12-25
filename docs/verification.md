@@ -33,7 +33,7 @@ A13 初次在每端均有 2/16 项失败。Python 的 True 与 1、False 与 0 �
 
 两端额外使用未配置动态库的环境对 wheel 运行 `ggsynth inspect examples/ping --json`，均为 ENGINE_MISSING（4）。分别设置官方 Windows 6.18.1 DLL、Ubuntu Jammy 的 libcsound64-6.0（6.17.0）后均为 ABI_UNSUPPORTED（4）。Windows 也验证了移除显式路径后从 PATH 发现官方 7.0.0 DLL。以上原生库均安装或解压在项目外。
 
-## 最终验收
+## 0.1.0 最终验收
 
 在仓库根目录用 uv 0.14.0 执行 `uv build --wheel`。产物 `dist/ggsynth_cli-0.1.0-py3-none-any.whl` 的 SHA-256 为 `7c39d4eeae26cf6177d8e234ff7fb4480c41c5788a114a29add32d8a9fcf517a`。解包核对三个模板、console entry point 和依赖声明，不含引擎、插件或 WAV。两端分别创建全新虚拟环境，安装同一份 wheel 和 pytest 8.4.2，确认导入路径来自该环境的 site-packages。使用新环境解释器运行 `python -I -m pytest -q --tb=short`。第 2 节的七行命令由测试直接读取文档，在空临时目录逐行执行。
 
@@ -67,4 +67,43 @@ python -m pytest -q tests/cli/test_m1.py
 python -m pytest -q tests/cli/test_m2.py tests/cli/test_channels.py tests/cli/test_examples.py tests/integration/test_recovery.py
 python -m pytest -q tests/cli/test_m3.py tests/cli/test_paths.py tests/integration/test_batch.py
 python -I -m pytest -q --tb=short
+```
+
+## 0.1.1 详细分析与 A19
+
+2026-12-25 在两端的新环境安装同一份 `dist/ggsynth_cli-0.1.1-py3-none-any.whl`（SHA-256 `bc862f6db00a238b8d3f3c02b3e44dac0930e66fb04ef618d83aa72634175f98`），确认从 site-packages 导入，再执行 `python -I -m pytest -q --tb=short`。
+
+| 平台 | 通过 | 失败 | 跳过 | 用时 |
+|---|---:|---:|---:|---:|
+| Windows x64，Python 3.12.2 | 258 | 0 | 0 | 69.76 s |
+| WSL2 Ubuntu 22.04.4 x86_64，Python 3.12.16 | 258 | 0 | 0 | 31.83 s |
+
+新增的 [15 项数值测试](../tests/unit/test_details.py) 和 [10 项 CLI 测试](../tests/cli/test_detailed.py) 可用 `python -I -m pytest -q tests/unit/test_details.py tests/cli/test_detailed.py` 单独运行。覆盖反相通道、分频点归属、直流和奈奎斯特点、双边 DFT 对照、跨块尾部补零、峰值并列、非整帧窗长、静音、警告与错误契约。详细模式在缺少引擎时可用。
+
+**失败与修正**　功能加入前，0.1.0 对新选项返回 USAGE。Windows 首次同步时运行中的 ggsynth.exe 被锁定，待测试退出后重新同步成功。另在 Windows 用 60 秒、192 kHz、反相双声道的 55 Hz 正弦测试 1 ms 窗。初次按双精度信号预测首峰在第 9600 帧，实际第 6109 帧的 −0.4999999933 写成 FLOAT32 后已是 −0.5。按 WAV 解码值核对后通过，返回 60000 窗，并加入舍入后并列峰值的回归测试。
+
+### 历史音效复核
+
+Windows 读取仓库外的 12 份主稿（激光、提示音、重物各四版）、12 份探针、25 份扫描候选及 9 份滤波对照。逐文件核对 run.json 的 WAV SHA-256。58 份默认 `analyze --json` 的 stdout 与 0.1.0 逐字节一致。详细模式去掉 `data.details` 后与默认响应相同。逐样本查找峰值、用双边 FFT 独立复算分频段能量、按时域样本核对全部 5745 个 20 ms 窗口，均通过。
+
+| 重物版本 | 30–120 Hz 占比 | 该段 RMS（dBFS） | 样本峰值时刻（ms） | 200–400 ms 全频 RMS（dBFS） |
+|---|---:|---:|---:|---:|
+| 第一稿 | 80.40% | −23.22 | 5.23 | −19.77 |
+| 第二稿 | 5.91% | −37.38 | 216.50 | −14.49 |
+| 第三稿 | 45.25% | −26.58 | 318.48 | −12.34 |
+| 定稿 | 50.50% | −25.99 | 318.48 | −12.22 |
+| 第二稿仅改 28 Hz 高通 | 53.52% | −24.15 | 325.15 | −11.42 |
+| 第二稿仅旁路此级滤波 | 54.65% | −23.95 | 325.17 | −11.32 |
+
+第一稿从开头撞击，后续三稿约 192 ms 首次接触、201 ms 主撞击。第一稿的 200–400 ms 已在衰减期。第二稿以原生 Csound 复渲染，解码样本与存档一致。单独把地板总线的 `aDry dcblock2 .84*tanh(aFloor*1.17),128` 换成 `aDry butterhp .84*tanh(aFloor*1.17),28`，其余代码、事件与参数保持一致。全段低频 RMS 增加 13.22 dB，样本峰值只增加 0.24 dB。干声探针的全段低频 RMS 已增加 13.18 dB，说明差异在混响前就存在。
+
+用 `--window-ms 200` 核对撞击窗全频 RMS 增加 3.07 dB。另取两份 48 kHz 原音的帧区间 [9600, 19200)，保留 FLOAT32 样本并单独分析，窗内低频 RMS 从 −27.62 升至 −14.69 dBFS。以上差值均用未舍入读数计算。旁路实验得到相近结果，支持第二稿的这一级滤波是主要低频损失来源。后续稿件也改了共振和余震，未将稿间全部听感差异归因于单个处理步骤。
+
+**范围**　历史文件和单变量复渲染仅在 Windows 验证。未做响度匹配盲听或跨系统位级一致性验证。复跑时可将以下路径替换为本地存档。
+
+```powershell
+$archive = "$HOME\Music\ggsynth\agent-audition-20261225-231507"
+$wav = "$archive\v2\impact\render\master.wav"
+.\.venv\Scripts\ggsynth.exe analyze $wav --detailed --json
+.\.venv\Scripts\ggsynth.exe analyze $wav --window-ms 200
 ```
