@@ -9,8 +9,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import patch, process
-from .protocol import SCHEMA, Failure, atomic_json, encode
+from . import __version__, patch, process
+from .protocol import SCHEMA, Failure, atomic_json, encode, unexpected
 
 
 def _exists(path):
@@ -222,5 +222,52 @@ def _dispatch(args, overrides):
         if args.command == "check":
             return task.run("check", overrides, strict=args.strict)
         with staging(args.output, source) as out:
-            data, warnings = task.run("render", overrides, args.probe, out, args.strict)
+            if args.command == "sweep":
+                data, warnings = _sweep(task, out, args, overrides)
+            else:
+                data, warnings = task.run("render", overrides, args.probe, out, args.strict)
         return dict(**data, output_dir=str(args.output)), warnings
+
+
+def _sweep(task, out, args, overrides):
+    from .parameters import grid, resolve
+
+    info, _ = task.run("inspect")
+    common = resolve(info["parameters"], overrides)
+    points = grid(info["parameters"], args.vary, args.steps)
+    candidates = []
+    for index, value in enumerate(points["values"]):
+        directory = f"{index:03}"
+        try:
+            target = out / directory
+            target.mkdir()
+            candidate, warnings = task.run(
+                "render", {**overrides, args.vary: str(value)}, output=target, strict=args.strict
+            )
+            if candidate["resolved_params"] != {**common, args.vary: value}:
+                _invalid("Candidate parameters differ from discovery")
+            candidates.append(
+                dict(
+                    index=index,
+                    value=value,
+                    path=directory,
+                    metrics=candidate["metrics"],
+                    warnings=warnings,
+                )
+            )
+        except (Exception, KeyboardInterrupt) as exc:
+            failure = unexpected(exc)
+            failure.error["context"].update(index=index, value=value)
+            raise failure
+    data = dict(
+        vary=args.vary,
+        steps=args.steps,
+        grid=points,
+        candidates=candidates,
+        overrides={k: common[k] for k in overrides},
+        duration_ms=task.duration_ms,
+        engine=info["engine"],
+        patch_hash=info["patch_hash"],
+    )
+    atomic_json(out / "sweep.json", dict(data, schema_version=SCHEMA, cli_version=__version__))
+    return data, []

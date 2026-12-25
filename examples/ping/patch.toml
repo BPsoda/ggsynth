@@ -1,0 +1,16 @@
+schema_version = 1
+name = "ping"
+duration_ms = 350
+
+[parameters.freq]
+unit = "Hz"
+description = "Oscillator frequency"
+searchable = true
+
+[parameters.level]
+unit = "linear"
+description = "Peak amplitude before output"
+searchable = true
+
+[probes]
+dry = "probe.dry"

@@ -1,8 +1,8 @@
 # ggsynth CLI 项目设计与实施规范
 
-**版本 0.1 · 2026-12-25 · 可交付 Codex 实施的设计稿**
+**版本 0.1.0 · 2026-12-25 · 实现与验收规范**
 
-暂用命令名 `ggsynth`，包名 `ggsynth_cli`。本文定义预期行为。第 10 节单独列出已经通过的引擎实验。CLI、测试套件和跨平台发行包仍待实现。
+命令名 `ggsynth`，发行包名 `ggsynth-cli`，Python 模块名 `ggsynth_cli`。六条命令、测试和 wheel 的使用方法见[安装说明](../README.md)。第 10 节列出引擎实验与平台差异，各阶段结果见[验收记录](verification.md)。
 
 ## 1. 产品目标与边界
 
@@ -62,6 +62,8 @@ ping/
 文件名固定以消除入口歧义。文本使用 UTF-8，允许 CRLF。路径参数相对调用方当前目录，父进程先转绝对路径。Worker 单独以 Patch 根目录为工作目录，使 Csound 的相对路径可用。示例 `#include "modules/drive.udo"`。要求素材引用相对且在目录内，宿主拒绝符号链接、目录联接和其他明确的路径逃逸。此约定不能约束原生代码动态构造的文件路径，见第 8 节。
 
 输出目录必须在 Patch 树外且不存在。禁止覆盖、原地写入及通过通道名形成路径。Patch 名称、公开参数名、探针简称统一匹配 `[A-Za-z][A-Za-z0-9_]{0,47}`，同类名字忽略大小写后也须唯一，保留大小写精确寻址。拒绝 Windows 设备文件名。探针文件固定加前缀。建议资源上限为每个 Patch 256 MiB、1024 个普通文件，超限在启动 Worker 前失败。
+
+Windows 7.0.0 对含非 ASCII 文件名的音频素材有平台差异。请将素材放在 `assets/` 下。仅在需要时，Worker 会在其独立副本内创建编码兼容的硬链接，并在结果及 run.json 的 `asset_aliases` 字段中记录原始相对路径到兼容名称的映射。碰撞时拒绝运行，见 §10.3。原始文件清单和哈希不含这些临时名称。
 
 ### 3.2 可直接使用的 init 模板
 
@@ -156,6 +158,7 @@ TOML 按严格模式解析，拒绝未知键、错误类型及重复定义。参
 - --strict 将音频质量警告升级为失败，返回码 5。普通模式允许过峰输出，保留浮点值。所有模式下出现 NaN、Inf、引擎错误均失败。
 - check 执行顺序为 manifest、编译启动、引擎配置、通道、赋值、完整渲染、音频检查。checks 是按顺序记录的阶段名称和状态数组，首个失败停止。成功阶段依次用 `manifest`、`compile_start`、`config`、`channels`、`parameters`、`render`、`analysis`，状态为 `ok` 或 `warning`。失败时 data 仍为 null，已知进度和失败的具体阶段记录在 `errors[0].context.checks`，最后一项状态为 `failed`。inspect 与 check 都可能执行原生初始化逻辑。
 - sweep 仅支持一个 searchable 参数，禁止同时用 --set 指定它。steps 为 2 至 32。设 t=i/(N−1)，线性取 min+(max−min)t，指数取 exp(log(min)+(log(max)−log(min))t)，首末项直接使用上下界。整数取线性网格最近整数，半数向正无穷取整。若点数超过可用整数或结果有重复值则拒绝。每个候选使用全新引擎实例。任一失败返回其 index 和 value，整批不发布。v1 无打分、排序或并行调度。
+- 指数网格用 50 位十进制精度求 log、插值和 exp，最后转换为 double。整数网格以整数算术处理半数。模板五点结果为 110、220、440、880、1760，索引 3 与直接传入 880 的解码样本完全一致。详见 A11 复测记录。
 
 ### 4.1 JSON 和退出码
 
@@ -187,10 +190,10 @@ TOML 按严格模式解析，拒绝未知键、错误类型及重复定义。参
 |---:|---|---|
 | 0 | 成功，可带警告 | SILENT、PEAK_OVER_0DBFS、TAIL_ACTIVE |
 | 2 | 调用和路径 | USAGE、OUTPUT_EXISTS、PATH_INVALID |
-| 3 | Patch 或输入数据 | MANIFEST_INVALID、CHANNEL_INVALID、PARAM_UNKNOWN、PARAM_RANGE、AUDIO_FORMAT |
+| 3 | Patch 或输入数据 | MANIFEST_INVALID、CHANNEL_INVALID、PROBE_UNKNOWN、PARAM_UNKNOWN、PARAM_TYPE、PARAM_RANGE、PARAM_NOT_SEARCHABLE、GRID_INVALID、AUDIO_FORMAT |
 | 4 | 引擎和编译 | ENGINE_MISSING、ABI_UNSUPPORTED、COMPILE_FAILED、START_FAILED、ENGINE_CONFIG |
 | 5 | 渲染和音频结果 | RENDER_FAILED、EARLY_END、NONFINITE、STRICT_FAILED |
-| 6 | 运行环境 | WORKER_CRASH、TIMEOUT、IO_ERROR、RESOURCE_LIMIT |
+| 6 | 运行环境 | WORKER_CRASH、WORKER_PROTOCOL、TIMEOUT、INTERRUPTED、IO_ERROR、RESOURCE_LIMIT |
 | 70 | 未分类的宿主内部错误 | INTERNAL |
 
 ### 4.2 输出与复现
@@ -253,6 +256,7 @@ src/ggsynth_cli/
   patch.py               文件检查、TOML、快照和哈希
   parameters.py          通道合并、默认值、覆盖与网格
   runner.py              子进程、超时、结果验证、目录发布
+  process.py             进程组、Job Object、限量日志和进程树回收
   worker.py              单次引擎生命周期
   csound7.py             唯一允许直接调用 ctypes 的模块
   render.py              块采集、裁剪和探针
@@ -366,7 +370,7 @@ Patch 是可执行的原生代码。**v0.1 只接受可信本地 Patch**，包�
 | 写入默认值后峰值 | 约 0.5 |
 | 探针与主输出最大逐样本差值 | 0 |
 
-独立实验证实通道 hints 不主动应用默认值，也不拒绝越界写入。之前还验证了 A10 与 A18 对应的 Csound 基础行为。上述证据不覆盖产品 CLI、错误处理、WAV 写出、性能、跨平台一致性或 Windows DLL 搜索。它们仍需在实现中验证。
+独立实验证实通道 hints 不主动应用默认值，也不拒绝越界写入。之前还验证了 A10 与 A18 对应的 Csound 基础行为。上述证据仅针对底层引擎。后续 CLI、故障恢复、WAV 和平台验证见[验收记录](verification.md)。
 
 ### 10.1 M0 复核与 7.0.0 消息差异
 
@@ -379,6 +383,14 @@ Patch 是可执行的原生代码。**v0.1 只接受可信本地 Patch**，包�
 - `chn_k "knob", 1, 1, 0.5, 0, 2` 的整数默认值在枚举时已为 0。CLI 收到 `--set knob=0.5` 仍报 PARAM_TYPE（3）。无 hints 或列表中上下界相等报 CHANNEL_INVALID（3）。
 - `chn_k "knob", 1, 2, 10, 0, 1` 以及 `chn_k "knob", 1, 3, 0.5, 0, 1` 在 csoundStart 已返回 -1，报 START_FAILED（4），保留原生错误。
 - `i 23 0 0.1` 引用不存在的乐器时，首块返回 0 仍有错误级消息，报 RENDER_FAILED（5）。实际提前结束使用乐器内 `exitnow` 测试，首块返回正数，报 EARLY_END（5）。不得依赖不受支持的 Score 语句 `e` 一定导致提前结束。
+
+### 10.3 Windows 音频文件名与 ABI 反例
+
+在官方 Windows x64 版，安装包提供 `bin/csound7_64.dll`、`plugins64` 和 `include/csound`。随包 `csound.h` 的 csoundCompileOrc 参数为 `const char *str`，[7.0.0 filesys.c](https://github.com/csound/csound/blob/7.0.0/Engine/filesys.c) 的普通文件路径在 Windows 上用 CP_UTF8 转宽字符，音频文件描述符分支调用窄字符 open。用 `python tests/integration/unicode_asset.py` 直接绑定 libcsound，不经过 CLI 临时副本，可复现 Windows CP936 下 `input.wav` 峰值 0.25，内容相同的 `音符.wav` 在首块报 diskin2 INIT ERROR（rc=0，脚本退出 1）。仅设置 Python 的 LC_CTYPE 为 UTF-8 未解决。Linux 上两者均为 0.25。
+
+运行 `python -m pytest -q tests/cli/test_paths.py -k a14` 验证 CLI。Windows Worker 为 `assets/` 中非 ASCII 路径按系统代码页解读 UTF-8 字节得到临时别名，只在名称不同时建立副本内硬链接。别名和原名指向同一份私有文件，不改写 Orchestra、Score 或原始素材，不依赖调用目录。两端现均能读取上述文件及含中文的 UDO。Windows 该兼容方式需要临时文件系统支持硬链接，其他系统代码页尚未逐一验证。
+
+对照官方 Windows [6.18.1 头文件](https://github.com/csound/csound/blob/6.18.1/include/csound.h) 的单参数 csoundCreate 与 [7.0.0 头文件](https://github.com/csound/csound/blob/7.0.0/include/csound.h) 的双参数版本。将 GGSYNTH_CSOUND_LIB 指向 6 版动态库，运行 `ggsynth inspect examples/ping --json`。Windows 6.18.1 返回 6181 / 8，Linux 6.17.0 返回 6170 / 8，均在绑定渲染 API 前以 ABI_UNSUPPORTED（4）拒绝。只保留 7000 / 8。
 
 ## 11. Codex 实施顺序
 

@@ -3,7 +3,7 @@
 import math
 import re
 from dataclasses import asdict, dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 
 from .csound7 import AUDIO, CONTROL, INPUT, OUTPUT, Channel
 from .patch import PatchSpec, valid_name
@@ -115,3 +115,50 @@ def resolve(parameters: dict, overrides: dict[str, str]) -> dict[str, float | in
             )
         values[name] = _parse(name, text, parameters[name])
     return values
+
+
+def grid(parameters, name, steps):
+    if name not in parameters:
+        raise Failure(
+            3,
+            "PARAM_UNKNOWN",
+            "parameters",
+            f"Unknown parameter {name}",
+            name=name,
+            available=sorted(parameters),
+        )
+    param = parameters[name]
+    if not param["searchable"]:
+        raise Failure(3, "PARAM_NOT_SEARCHABLE", "parameters", f"Cannot sweep {name}", name=name)
+    lo, hi, kind = param["min"], param["max"], param["kind"]
+    n = steps - 1
+    values = [lo]
+    for i in range(1, n):
+        t = i / n
+        if kind == "integer":
+            # Exact rational arithmetic, including negative halfway cases.
+            point = lo + (2 * (hi - lo) * i + n) // (2 * n)
+        elif kind == "exponential":
+            # Round to double only after log interpolation. The binary64-only
+            # expression gives 879.9999999999998 for the replayable 880 Hz take.
+            with localcontext(prec=50):
+                left, right = Decimal(lo).ln(), Decimal(hi).ln()
+                point = float((left + (right - left) * i / n).exp())
+        elif math.isfinite(hi - lo):
+            point = lo + (hi - lo) * t
+        else:
+            point = lo * (1 - t) + hi * t
+        values.append(point)
+    values.append(hi)
+    if any(x >= y for x, y in zip(values, values[1:])):
+        raise Failure(
+            3,
+            "GRID_INVALID",
+            "parameters",
+            "Grid must contain distinct increasing values",
+            name=name,
+            steps=steps,
+            min=lo,
+            max=hi,
+        )
+    return dict(kind=kind, min=lo, max=hi, values=values)

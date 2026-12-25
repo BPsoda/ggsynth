@@ -16,6 +16,9 @@ def perform(request, checks):
     checks.append(dict(stage="manifest", status="ok"))
     duration = request["duration_ms"] or spec.duration_ms
     common = dict(name=spec.name, patch_hash=request["patch_hash"], duration_ms=duration)
+    aliases = patch.asset_aliases(root, request["inputs"])
+    if aliases:
+        common["asset_aliases"] = aliases
     with csound7.open_engine(Path(request["source"])) as cs:
         cs.start((root / "main.orc").read_bytes(), (root / "events.sco").read_bytes())
         checks.append(dict(stage="compile_start", status="ok"))

@@ -13,7 +13,7 @@
 
 ## M1
 
-两端各运行 `python -m pytest -q`，142 项通过。随后加入一项超长 TOML 整数回归，两端复跑 `python -m pytest -q tests/unit`。CLI 的 16 项测试覆盖 A01 已有命令、A02–A06、A15 的缺库与符号拒绝、A16。A05 实际导出最长 60 秒并读取 WAV 头。M1 为复读指标提前接入 analyze。缺符号使用系统动态库，错误版本和精度使用只提供两项 ABI 查询的替身。
+两端各运行 `python -m pytest -q`，142 项通过。随后加入一项超长 TOML 整数回归，两端复跑 `python -m pytest -q tests/unit` 各 125 项通过。CLI 的 16 项测试覆盖 A01 已有命令、A02–A06、A15 的缺库与符号拒绝、A16。A05 实际导出最长 60 秒并读取 WAV 头。M1 为复读指标提前接入 analyze。缺符号使用系统动态库，错误版本和精度使用只提供两项 ABI 查询的替身。
 
 集成首轮未失败。独立探测发现 libsndfile 会把少 16 字节的 2048 帧 FLOAT 文件视为 2044 帧，现先核对 RIFF 声明长度。Python 3.12 的 tomllib 对 5000 位整数抛出普通 ValueError，已归入 MANIFEST_INVALID。进程测试用真实子进程模拟超时、中断、崩溃和双流刷屏，扫描中途失败留待 M3。
 
@@ -22,3 +22,49 @@
 `python -m pytest -q --tb=short` 在两端各通过 188 项。A07–A09、A13 的单任务部分、A17 均通过。A10 干声与延迟声最后一个绝对值大于 1e-6 的帧为 9151、12991（190.646、270.646 ms），平移 3840 帧后完全相等。A18 每端各连续运行 10 次，输出完全相同，前五个值为 0.5、0.25、0.125、0.0625、0.03125。
 
 A13 初次在每端均有 2/16 项失败。Python 的 True 与 1、False 与 0 相等，导致版本和状态的布尔值通过整数检查。现在先核对类型，再核对值，16 项复跑通过。示例初测遇到并行改动中 Worker 请求缺 source 和 open_engine 签名不匹配，接口同步后两端复测通过。非法原生 hints 在不同阶段报错的证据见规范 §10.2。A13 批次回滚留待 M3。
+
+## M3
+
+| 初测现象 | 原因和修正 | 复核 |
+|---|---|---|
+| A11 两端各差 46 / 16800 个样本，最大绝对差约 1.23e-13 | 双精度 log/exp 的第 4 点为 879.9999999999998。中间值改用 50 位 Decimal，最后转换为 double，保留原公式和端点 | `tests/cli/test_m3.py` 与 `tests/unit/test_grid.py` 两端各 21 项通过，候选 003 与 880 Hz 单独复跑逐样本相同 |
+| A14 扩展用例中 Windows CP936 下中文素材文件名打不开 | 普通 include 与音频打开路径使用不同的系统 API。仅在 Windows 私有工作副本建立必要的兼容名称并记录映射，拒绝冲突 | 中文目录、中文 UDO、带空格英文素材及中文素材、跨 cwd、CRLF 均通过。绕过 CLI 的复现仍可观察底层失败，见规范 §10.3 |
+| Windows 首轮全量 229 通过、2 失败，Linux 231 通过 | 帮助测试把 Windows 文本流 CRLF 与 JSON 字符串内 LF 做字节比较 | 改为逐行比较人类帮助，保留 stdout 单行 JSON 检查，Windows 调用契约测试 11 项通过 |
+
+两端额外使用未配置动态库的环境对 wheel 运行 `ggsynth inspect examples/ping --json`，均为 ENGINE_MISSING（4）。分别设置官方 Windows 6.18.1 DLL、Ubuntu Jammy 的 libcsound64-6.0（6.17.0）后均为 ABI_UNSUPPORTED（4）。Windows 也验证了移除显式路径后从 PATH 发现官方 7.0.0 DLL。以上原生库均安装或解压在项目外。
+
+## 最终验收
+
+在仓库根目录用 uv 0.14.0 执行 `uv build --wheel`。产物 `dist/ggsynth_cli-0.1.0-py3-none-any.whl` 的 SHA-256 为 `7c39d4eeae26cf6177d8e234ff7fb4480c41c5788a114a29add32d8a9fcf517a`。解包核对三个模板、console entry point 和依赖声明，不含引擎、插件或 WAV。两端分别创建全新虚拟环境，安装同一份 wheel 和 pytest 8.4.2，确认导入路径来自该环境的 site-packages。使用新环境解释器运行 `python -I -m pytest -q --tb=short`。第 2 节的七行命令由测试直接读取文档，在空临时目录逐行执行。
+
+| 平台 | 通过 | 失败 | 跳过 | 用时 |
+|---|---:|---:|---:|---:|
+| Windows x64，Python 3.12.2 | 233 | 0 | 0 | 78.75 s |
+| WSL2 Ubuntu 22.04.4 x86_64，Python 3.12.16 | 233 | 0 | 0 | 34.70 s |
+
+| 已通过 | 覆盖项 | 测试入口 |
+|---|---|---|
+| A01、A11 | 七条命令、扫描顺序、逐样本复跑 | [test_m3.py](../tests/cli/test_m3.py) |
+| A02–A06、A16 | hints、主声道和探针、测频、四种长度、覆盖错误、读回指标 | [test_m1.py](../tests/cli/test_m1.py) |
+| A07–A09 | 静音、严格模式、反相、原生错误、早停、非有限值 | [test_m2.py](../tests/cli/test_m2.py)、[test_render.py](../tests/unit/test_render.py) |
+| A10、A18 | 双声部尾音、单样本反馈连续 10 次 | [test_examples.py](../tests/cli/test_examples.py) |
+| A12、A14 | 快照和素材哈希、并发不覆盖、路径与编码 | [test_paths.py](../tests/cli/test_paths.py) |
+| A13 | 进程树清理、双流限量、崩溃恢复、损坏结果、候选中途崩溃或严格检查失败时整批回滚 | [test_process.py](../tests/unit/test_process.py)、[test_recovery.py](../tests/integration/test_recovery.py)、[test_batch.py](../tests/integration/test_batch.py)、[test_m3.py](../tests/cli/test_m3.py) |
+| A15 | 无库时六条命令的行为、错误符号、版本与精度守卫，另见上述真实旧版对照 | [test_m1.py](../tests/cli/test_m1.py)、[test_m3.py](../tests/cli/test_m3.py)、[test_abi.py](../tests/unit/test_abi.py) |
+| A17 | 严格 TOML、缺失探针、无 hints、内部总线、无参数 | [test_channels.py](../tests/cli/test_channels.py) |
+
+**未通过**　A01–A18 无剩余失败。直接调用官方 Windows CP936 引擎、绕过 Worker 时，中文 WAV 名称的最小复现仍失败。这是独立的底层限制。
+
+**未验证**　独立物理机 Linux、Windows 其他代码页和无硬链接支持的临时文件系统、其他 Csound 7 版本、真实单精度构建、第三方插件组合、跨平台 PCM 位级一致性及性能基准。对确定性 Patch 的复跑比较均在同一平台和配置下完成。未将 Worker 当作不可信代码沙箱进行安全验收。
+
+### 复跑
+
+按 [README](../README.md) 配置引擎和当前 Python 环境。在仓库根目录执行以下命令。缺少原生库时，真实引擎测试会失败。
+
+```sh
+python -m pytest -q tests/integration/test_m0.py
+python -m pytest -q tests/cli/test_m1.py
+python -m pytest -q tests/cli/test_m2.py tests/cli/test_channels.py tests/cli/test_examples.py tests/integration/test_recovery.py
+python -m pytest -q tests/cli/test_m3.py tests/cli/test_paths.py tests/integration/test_batch.py
+python -I -m pytest -q --tb=short
+```

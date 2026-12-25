@@ -1,10 +1,12 @@
 """Command line and stable JSON envelopes."""
 
 import argparse
+import io
 import os
 import re
 import signal
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from . import __version__
@@ -21,6 +23,13 @@ class Parser(argparse.ArgumentParser):
 
     def error(self, message):
         usage(message)
+
+
+class Once(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            usage(f"Duplicate {option_string}")
+        setattr(namespace, self.dest, values)
 
 
 def _number(low, high):
@@ -52,6 +61,7 @@ def parser():
         ("check", "Trial-render in memory and report ordered checks"),
         ("render", "Write a 48 kHz FLOAT WAV and run record"),
         ("analyze", "Measure a mono or stereo WAV"),
+        ("sweep", "Render an ordered grid for one searchable parameter"),
     ]:
         sub = commands.add_parser(name, help=description, description=description)
         sub.add_argument("--json", action="store_true", help="emit one JSON object")
@@ -59,17 +69,31 @@ def parser():
             sub.add_argument("path", type=_absolute, metavar="DIR" if name == "init" else "WAV")
             continue
         sub.add_argument("patch", type=_absolute, metavar="PATCH")
-        sub.add_argument("--timeout-s", type=_number(1, 300), default=30, metavar="N")
+        sub.add_argument(
+            "--timeout-s",
+            action=Once,
+            type=_number(1, 300),
+            metavar="N",
+            help="wall time per worker in seconds (default 30)",
+        )
         sub.set_defaults(duration_ms=None)
         if name == "inspect":
             continue
         sub.add_argument("--set", action="append", default=[], metavar="K=V")
-        sub.add_argument("--duration-ms", type=_number(1, 60000), metavar="N")
+        sub.add_argument("--duration-ms", action=Once, type=_number(1, 60000), metavar="N")
         sub.add_argument("--strict", action="store_true", help="fail on audio quality warnings")
         if name == "check":
             continue
-        sub.add_argument("-o", "--output", required=True, type=_absolute, metavar="OUT")
-        sub.add_argument("--probe", action="append", default=[], metavar="NAME")
+        sub.add_argument(
+            "-o", "--output", action=Once, required=True, type=_absolute, metavar="OUT"
+        )
+        if name == "sweep":
+            sub.add_argument("--vary", action=Once, required=True, metavar="K")
+            sub.add_argument(
+                "--steps", action=Once, required=True, type=_number(2, 32), metavar="N"
+            )
+        else:
+            sub.add_argument("--probe", action="append", default=[], metavar="NAME")
     return cli
 
 
@@ -91,14 +115,46 @@ def dispatch(args):
     probes = getattr(args, "probe", ())
     if len(set(probes)) != len(probes):
         usage("Duplicate --probe")
+    if args.command == "sweep" and args.vary in overrides:
+        usage("The varied parameter cannot also be set with --set")
+    if args.timeout_s is None:
+        args.timeout_s = 30
     return runner.run(args, overrides)
 
 
 def _summary(result):
     if result["ok"]:
-        print(f"{result['command']} succeeded")
-        for key, value in result["data"].items():
-            print(f"  {key} = {encode(value).decode('utf-8')}")
+        data = result["data"]
+        command = result["command"]
+        location = data.get("output_dir") or data.get("patch_dir") or data.get("name", "")
+        print(f"{command} succeeded  {location}".rstrip())
+        if audio := data.get("audio"):
+            print(
+                f"  {audio['sample_rate']:g} Hz  {audio['channels']} channel(s)  {audio['frames']} frames"
+            )
+        for key, spec in data.get("parameters", {}).items():
+            print(
+                f"  {key} = {spec['default']:g} {spec['unit'] or ''}  "
+                f"{spec['kind']} [{spec['min']:g}, {spec['max']:g}]  {spec['description']}"
+            )
+        for key, value in data.get("resolved_params", {}).items():
+            print(f"  {key} = {value:g}")
+        if probes := data.get("probes"):
+            print("  Probes  " + ", ".join(probes))
+        if metrics := data.get("metrics"):
+            for key, value in metrics.items():
+                print(f"  {key} = {encode(value).decode('utf-8')}")
+        for check in data.get("checks", []):
+            print(f"  {check['stage']}  {check['status']}")
+        for candidate in data.get("candidates", []):
+            stats = candidate["metrics"]
+            codes = ", ".join(w["code"] for w in candidate["warnings"])
+            print(
+                f"  {candidate['path']}  {data['vary']}={candidate['value']}  "
+                f"peak={stats['peak']:.6g}  rms={stats['rms']:.6g}  {codes}".rstrip()
+            )
+        if files := data.get("files"):
+            print("  " + ", ".join(files))
     for entry in result["warnings"] + result["errors"]:
         print(f"[{entry['stage']}] {entry['code']}  {entry['message']}", file=sys.stderr)
         if entry["context"]:
@@ -111,9 +167,18 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     command = argv[0] if argv and not argv[0].startswith("-") else None
     try:
-        args = parser().parse_args(argv)
-        command = args.command
-        data, warnings = dispatch(args)
+        # argparse's help and version actions normally write and exit immediately.
+        try:
+            with redirect_stdout(io.StringIO()) as text:
+                args = parser().parse_args(argv)
+        except SystemExit as stop:
+            if "--json" not in argv:
+                sys.stdout.write(text.getvalue())
+                return stop.code
+            data, warnings = {"text": text.getvalue().strip()}, []
+        else:
+            command = args.command
+            data, warnings = dispatch(args)
         result = response(command, data, warnings)
         status = 0
     except (Exception, KeyboardInterrupt) as exc:

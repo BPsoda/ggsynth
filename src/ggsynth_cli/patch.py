@@ -1,9 +1,11 @@
 """Patch v1 validation and copying. Only a private snapshot reaches the worker."""
 
 import hashlib
+import os
 import posixpath
 import re
 import stat
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -210,3 +212,33 @@ def snapshot(source: Path, dest: Path) -> list[dict]:
                 _validate_text(target, relative)
             records.append(dict(path=relative, size=size, sha256=digest.hexdigest()))
     return sorted(records, key=lambda item: item["path"])
+
+
+def asset_aliases(work: Path, inputs: list[dict]) -> dict[str, str]:
+    """Bridge Csound 7000's narrow Windows open() in this disposable copy only."""
+    if sys.platform != "win32":
+        return {}
+    aliases = {}
+    for item in inputs:
+        name = item["path"]
+        if not name.startswith("assets/") or name.isascii():
+            continue
+        # Keep boundaries intact even on multibyte system code pages.
+        parts = [part.encode("utf-8").decode("mbcs", "replace") for part in name.split("/")]
+        alias = "/".join(parts)
+        if alias == name:
+            continue
+        if any(
+            part in {"", ".", ".."} or "/" in part or "\\" in part or ":" in part or _device(part)
+            for part in parts
+        ):
+            raise Failure(2, "PATH_INVALID", "paths", "Unsafe Windows asset alias", path=name)
+        target = work / alias
+        if target.exists() or any((work / p).is_file() for p in Path(alias).parents):
+            raise Failure(
+                2, "PATH_INVALID", "paths", "Windows asset alias collision", path=name, alias=alias
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.link(work / name, target)
+        aliases[name] = alias
+    return aliases
