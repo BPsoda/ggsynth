@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ggsynth-cli"
+version = "0.1.0"
+description = "Offline rendering and inspection of native Csound patches"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy==2.2.6",
+    "soundfile==0.13.1",
+    "pywin32==311; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "ruff==0.14.10"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
